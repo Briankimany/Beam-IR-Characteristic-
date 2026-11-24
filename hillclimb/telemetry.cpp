@@ -107,19 +107,6 @@ void telemetrySeekDir(unsigned long ms, float d, int dir) {
   Serial.println(dir);
 }
 
-void telemetryManual(unsigned long ms, bool modOn, int pulsePin, unsigned long freqHz, uint8_t dutyPct) {
-  Serial.print(F("EV,MANUAL,"));
-  Serial.print(ms);
-  Serial.print(F(","));
-  Serial.print(modOn ? 1 : 0);
-  Serial.print(F(","));
-  Serial.print(pulsePin);
-  Serial.print(F(","));
-  Serial.print(freqHz);
-  Serial.print(F(","));
-  Serial.println(dutyPct);
-}
-
 void telemetryBest(unsigned long ms, float bestV, long bestPosUs, long posUs) {
   Serial.print(F("EV,BEST,"));
   Serial.print(ms);
@@ -156,5 +143,5 @@ void telemetryErr(const char *cmd) {
 }
 
 void telemetryHelp() {
-  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;MOD ON;MOD OFF;PULSE A ON;PULSE B ON;PULSE OFF;FREQ <hz>;DUTY <pct>"));
+  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL"));
 }

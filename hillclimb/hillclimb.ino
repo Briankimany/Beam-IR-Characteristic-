@@ -8,7 +8,6 @@
 #include "telemetry.h"
 #include "display.h"
 #include "control.h"
-#include "manual.h"
 
 SystemState sys;
 
@@ -71,13 +70,11 @@ void setup() {
   analogRead(PIN_SENS);
 
   motorInit();
-  manualInit();
   measurementInit();
   autoClimbInit();
   displayInit();
   telemetryInit();
   consoleInit();
-  manualReport();
   telemetryMode();
   telemetryStatus();
   displayRefreshNow();
@@ -87,7 +84,6 @@ void loop() {
   consoleService();
 
   if (buttonPressed(modeState, modeLast, modeTime, PIN_MODE_BTN)) {
-    manualStopAll();
     autoClimbStop(3);
     motorStop();
     measurementCancel();
@@ -99,13 +95,11 @@ void loop() {
   }
 
   if (buttonPressed(triggerState, triggerLast, triggerTime, PIN_TRIG)) {
-    manualStopAll();
     runActiveMode(2);
   }
 
   motorService();
   measurementService();
-  manualService();
   autoClimbService();
   displayService();
 }
