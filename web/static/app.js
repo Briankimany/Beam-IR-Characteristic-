@@ -34,6 +34,10 @@ const els = {
   labelPreview: document.getElementById("labelPreview"),
   pulseFreq: document.getElementById("pulseFreq"),
   pulseDuty: document.getElementById("pulseDuty"),
+  pulseWidth: document.getElementById("pulseWidth"),
+  msampleInfo: document.getElementById("msampleInfo"),
+  msampleBody: document.getElementById("msampleBody"),
+  msampleAverage: document.getElementById("msampleAverage"),
   manualSummary: document.getElementById("manualSummary"),
   lastNote: document.getElementById("lastNote"),
 };
@@ -65,21 +69,44 @@ function setBadge(element, on, onText, offText) {
   element.className = "badge " + (on ? "connected" : "disconnected");
 }
 
+function widthText(us) {
+  const value = Math.max(1, Math.round(Number(us) || 1));
+  return value < 1000 ? value + " us" : (value / 1000).toFixed(1) + " ms";
+}
+
+function derivedWidthUs(freq, duty) {
+  const hz = Math.max(1, Math.min(5000, Number(freq) || 10));
+  const pct = Math.max(10, Math.min(90, Number(duty) || 50));
+  return Math.max(1, Math.round(1000000 / hz * pct / 100));
+}
+
+function pulseWidthText(freq, duty, widthUs) {
+  const reported = Math.round(Number(widthUs) || 0);
+  return widthText(reported >= 1 ? reported : derivedWidthUs(freq, duty));
+}
+
+function updatePulseWidth(widthUs) {
+  els.pulseWidth.textContent = pulseWidthText(els.pulseFreq.value, els.pulseDuty.value, widthUs);
+}
+
 function setManualFields(manual) {
   if (!manual) return;
-  const modOn = Boolean(manual.mod_on);
-  setBadge(els.modState, modOn, "ON", "OFF");
-  const pulseName = manual.pin_name || "OFF";
-  setBadge(els.pulseState, pulseName !== "OFF", pulseName, "OFF");
+  const d9High = Boolean(manual.mod_on);
+  setBadge(els.modState, d9High, "D9 HIGH", "D9 LOW");
+  const direction = manual.pin_name || "OFF";
+  setBadge(els.pulseState, direction !== "OFF", direction, "OFF");
 
-  if (document.activeElement !== els.pulseFreq) els.pulseFreq.value = String(Number(manual.freq_hz || 0));
-  if (document.activeElement !== els.pulseDuty) els.pulseDuty.value = String(Number(manual.duty_pct || 0));
+  const widthUs = Number(manual.width_us || derivedWidthUs(manual.freq_hz, manual.duty_pct));
+  if (document.activeElement !== els.pulseFreq) els.pulseFreq.value = String(Number(manual.freq_hz || 10));
+  if (document.activeElement !== els.pulseDuty) els.pulseDuty.value = String(Number(manual.duty_pct || 50));
+  updatePulseWidth(widthUs);
 
   const rows = [
-    ["MOD", modOn ? "ON" : "OFF"],
-    ["PULSE", pulseName],
+    ["D9", d9High ? "HIGH" : "LOW"],
+    ["DIRECTION", direction],
     ["FREQ", String(Number(manual.freq_hz || 0)) + " Hz"],
     ["DUTY", String(Number(manual.duty_pct || 0)) + "%"],
+    ["WIDTH", widthText(widthUs)],
   ];
   els.manualSummary.innerHTML = "";
   for (const [label, value] of rows) {
@@ -101,15 +128,72 @@ function setLabels(labels) {
   const a = els.labelA.value.trim() || "A";
   const b = els.labelB.value.trim() || "B";
   els.labelPreview.textContent = "A = " + a + "    B = " + b;
-  els.pulseAOn.textContent = a + " ON";
-  els.pulseBOn.textContent = b + " ON";
+  els.pulseAOn.textContent = a + " PULSE";
+  els.pulseBOn.textContent = b + " PULSE";
 }
 
 function updateManualDisabled(connected) {
-  const ids = ["modOn", "modOff", "sampleOnce", "pulseAOn", "pulseBOn", "pulseOff", "applyPulseSettings"];
+  const ids = ["sampleOnce", "pulseAOn", "pulseBOn", "pulseOff", "applyPulseSettings"];
   for (const id of ids) {
     const button = document.getElementById(id);
     if (button) button.disabled = !connected;
+  }
+}
+
+function averageValues(values) {
+  const nums = values.map(Number);
+  const valid = nums.filter((value) => Number.isFinite(value));
+  if (!valid.length) return 0;
+  const sum = valid.reduce((total, value) => total + value, 0);
+  return sum / valid.length;
+}
+
+function formatSampleAverage(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(1) : "0.0";
+}
+
+function renderMSample(sample) {
+  if (!sample || !sample.raw || !sample.mv) return;
+  els.msampleInfo.textContent = "capture " + (sample.capture_id || 0) + " - 10 readings";
+
+  const highReadings = sample.raw_high || sample.raw.slice(0, 5);
+  const lowReadings = sample.raw_low || sample.raw.slice(5, 10);
+  const highMillivolts = sample.mv_high || sample.mv.slice(0, 5);
+  const lowMillivolts = sample.mv_low || sample.mv.slice(5, 10);
+  const highRawAverage = averageValues(highReadings);
+  const lowRawAverage = averageValues(lowReadings);
+  const highMvAverage = averageValues(highMillivolts);
+  const lowMvAverage = averageValues(lowMillivolts);
+
+  const averages = [
+    ["D9 HIGH average raw", formatSampleAverage(highRawAverage)],
+    ["D9 HIGH average mV", formatSampleAverage(highMvAverage)],
+    ["D9 LOW average raw", formatSampleAverage(lowRawAverage)],
+    ["D9 LOW average mV", formatSampleAverage(lowMvAverage)],
+  ];
+  els.msampleAverage.innerHTML = "";
+  for (const [label, value] of averages) {
+    const row = document.createElement("div");
+    const name = document.createElement("span");
+    const data = document.createElement("strong");
+    name.textContent = label;
+    data.textContent = value;
+    row.appendChild(name);
+    row.appendChild(data);
+    els.msampleAverage.appendChild(row);
+  }
+
+  els.msampleBody.innerHTML = "";
+  for (let i = 0; i < 10; i++) {
+    const row = document.createElement("tr");
+    const values = [i < 5 ? "D9 HIGH" : "D9 LOW", String(i < 5 ? i + 1 : i - 4), String(sample.raw[i] || 0), String(sample.mv[i] || 0)];
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    }
+    els.msampleBody.appendChild(row);
   }
 }
 
@@ -141,10 +225,11 @@ async function saveLabels() {
 }
 
 async function applyPulseSettings() {
-  const freq = Math.max(1, Math.min(1000, Number(els.pulseFreq.value) || 10));
-  const duty = Math.max(1, Math.min(99, Number(els.pulseDuty.value) || 50));
+  const freq = Math.max(1, Math.min(5000, Number(els.pulseFreq.value) || 10));
+  const duty = Math.max(10, Math.min(90, Number(els.pulseDuty.value) || 50));
   els.pulseFreq.value = String(freq);
   els.pulseDuty.value = String(duty);
+  updatePulseWidth(derivedWidthUs(freq, duty));
   await sendCommand("FREQ " + freq);
   await sendCommand("DUTY " + duty);
 }
@@ -238,6 +323,7 @@ function applyState(state) {
   els.events.textContent = String(state.events_seen || 0);
   setManualFields(state.manual);
   setLabels(state.labels);
+  renderMSample(state.last_msample);
   els.lastNote.textContent = state.last_note ? "Last note: " + state.last_note : "";
   if (state.last_response) {
     els.lastResponse.textContent = state.last_response.kind + " " + state.last_response.cmd;
@@ -302,6 +388,8 @@ function handleEvent(event, initial) {
     drawRaw();
   } else if (event.type === "MANUAL") {
     setManualFields(fields);
+  } else if (event.type === "MSAMPLE") {
+    renderMSample(fields);
   } else if (event.type === "LABEL") {
     const labels = {};
     labels[fields.key] = fields.value;
@@ -473,15 +561,15 @@ for (const tab of els.tabs) {
     drawRaw();
   });
 }
-document.getElementById("modOn").addEventListener("click", manualAction(() => sendCommand("MOD ON")));
-document.getElementById("modOff").addEventListener("click", manualAction(() => sendCommand("MOD OFF")));
 document.getElementById("sampleOnce").addEventListener("click", manualAction(sampleOnce));
 document.getElementById("recordNote").addEventListener("click", manualAction(recordNote));
 document.getElementById("saveLabels").addEventListener("click", manualAction(saveLabels));
 document.getElementById("applyPulseSettings").addEventListener("click", manualAction(applyPulseSettings));
-document.getElementById("pulseAOn").addEventListener("click", manualAction(() => sendCommand("PULSE A ON")));
-document.getElementById("pulseBOn").addEventListener("click", manualAction(() => sendCommand("PULSE B ON")));
-document.getElementById("pulseOff").addEventListener("click", manualAction(() => sendCommand("PULSE OFF")));
+document.getElementById("pulseAOn").addEventListener("click", manualAction(() => sendCommand("MOTOR A")));
+document.getElementById("pulseBOn").addEventListener("click", manualAction(() => sendCommand("MOTOR B")));
+document.getElementById("pulseOff").addEventListener("click", manualAction(() => sendCommand("MOTOR OFF")));
+els.pulseFreq.addEventListener("input", () => updatePulseWidth(derivedWidthUs(els.pulseFreq.value, els.pulseDuty.value)));
+els.pulseDuty.addEventListener("input", () => updatePulseWidth(derivedWidthUs(els.pulseFreq.value, els.pulseDuty.value)));
 els.labelA.addEventListener("input", () => setLabels({ pulse_a: els.labelA.value.trim() || "A" }));
 els.labelB.addEventListener("input", () => setLabels({ pulse_b: els.labelB.value.trim() || "B" }));
 els.ports.addEventListener("change", () => {
@@ -510,6 +598,7 @@ setInterval(async () => {
 }, 2000);
 
 updateManualDisabled(false);
+updatePulseWidth();
 refreshPorts().catch(console.error);
 loadInitial().catch(console.error);
 drawReadings();

@@ -107,52 +107,9 @@
 
   <div id="manualView" class="view">
     <div class="manual-grid">
-      <section class="panel manual-card">
-        <div class="panel-head">
-          <h2>Modulated NPN</h2>
-          <span id="modState" class="badge disconnected">OFF</span>
-        </div>
-        <p class="hint">D9 free-running 10 Hz square wave. Sampling takes priority while capturing.</p>
-        <div class="button-grid two">
-          <button id="modOn">MOD ON</button>
-          <button id="modOff">MOD OFF</button>
-        </div>
-      </section>
-
-      <section class="panel manual-card">
-        <div class="panel-head">
-          <h2>Sample and record</h2>
-          <span id="captureState" class="muted">capture 0</span>
-        </div>
-        <label class="field-label" for="sampleLabel">Sample label</label>
-        <input id="sampleLabel" placeholder="e.g. A, 100 Hz, 30%">
-        <div class="button-grid two">
-          <button id="sampleOnce">Sample + record</button>
-          <button id="recordNote">Record note only</button>
-        </div>
-      </section>
-
-      <section class="panel manual-card">
-        <div class="panel-head">
-          <h2>Pulse settings</h2>
-        </div>
-        <div class="field-grid">
-          <div>
-            <label class="field-label" for="pulseFreq">Frequency (Hz)</label>
-            <input id="pulseFreq" type="number" min="1" max="1000" value="10">
-          </div>
-          <div>
-            <label class="field-label" for="pulseDuty">Duty cycle (%)</label>
-            <input id="pulseDuty" type="number" min="1" max="99" value="50">
-          </div>
-        </div>
-        <button id="applyPulseSettings">Apply settings</button>
-        <div class="muted">Updates live while a pulse train is running.</div>
-      </section>
-
       <section class="panel manual-card manual-card-wide">
         <div class="panel-head">
-          <h2>Pulse trains</h2>
+          <h2>Single motor / H-bridge</h2>
           <span id="pulseState" class="badge disconnected">OFF</span>
         </div>
         <div class="field-grid labels-grid">
@@ -166,18 +123,62 @@
           </div>
           <button id="saveLabels">Save labels</button>
         </div>
+        <div class="field-grid">
+          <div>
+            <label class="field-label" for="pulseFreq">Frequency (Hz)</label>
+            <input id="pulseFreq" type="number" min="1" max="5000" value="10">
+          </div>
+          <div>
+            <label class="field-label" for="pulseDuty">Duty cycle (%)</label>
+            <input id="pulseDuty" type="number" min="10" max="90" value="50">
+          </div>
+          <div>
+            <label class="field-label">Pulse width</label>
+            <div id="pulseWidth" class="summary-value">50.0 ms</div>
+          </div>
+          <button id="applyPulseSettings">Apply settings</button>
+        </div>
         <div class="button-grid three">
-          <button id="pulseAOn">A ON</button>
-          <button id="pulseBOn">B ON</button>
-          <button id="pulseOff">PULSE OFF</button>
+          <button id="pulseAOn">A PULSE</button>
+          <button id="pulseBOn">B PULSE</button>
+          <button id="pulseOff">MOTOR OFF</button>
         </div>
         <div id="labelPreview" class="muted"></div>
+      </section>
+
+      <section class="panel manual-card">
+        <div class="panel-head">
+          <h2>Stationary manual sample</h2>
+          <span id="modState" class="badge disconnected">D9 LOW</span>
+        </div>
+        <p class="hint">Motor pulse must finish first. D9 HIGH: 5 readings, then D9 LOW: 5 readings.</p>
+        <label class="field-label" for="sampleLabel">Sample label</label>
+        <input id="sampleLabel" placeholder="e.g. peak near UP limit">
+        <div class="button-grid two">
+          <button id="sampleOnce">Trigger sample</button>
+          <button id="recordNote">Record note</button>
+        </div>
+        <div id="captureState" class="muted">capture 0</div>
       </section>
 
       <section class="panel manual-card">
         <div class="panel-head"><h2>Manual state</h2></div>
         <div id="manualSummary" class="summary"></div>
         <div id="lastNote" class="muted"></div>
+      </section>
+
+      <section class="panel manual-card manual-card-full">
+        <div class="panel-head">
+          <h2>Last manual sample</h2>
+          <span id="msampleInfo" class="muted">no sample yet</span>
+        </div>
+        <div id="msampleAverage" class="summary">no sample yet</div>
+        <table class="sample-table">
+          <thead>
+            <tr><th>STAGE</th><th>#</th><th>RAW</th><th>mV</th></tr>
+          </thead>
+          <tbody id="msampleBody"></tbody>
+        </table>
       </section>
     </div>
   </div>

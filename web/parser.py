@@ -21,6 +21,16 @@ def _int(parts: list[str], index: int, default: int = 0) -> int:
         return default
 
 
+def _ints(parts: list[str], start: int, count: int) -> list[int]:
+    values: list[int] = []
+    for index in range(start, start + count):
+        try:
+            values.append(int(parts[index]))
+        except (IndexError, ValueError):
+            values.append(0)
+    return values
+
+
 def _name(mapping: dict[int, str], value: int) -> str:
     return mapping.get(value, "UNKNOWN")
 
@@ -93,6 +103,21 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
             "pin_name": "OFF" if pin == 0 else ("A" if pin == 1 else "B"),
             "freq_hz": _int(parts, 5),
             "duty_pct": _int(parts, 6),
+            "width_us": _int(parts, 7),
+        }
+
+    if kind == "MSAMPLE":
+        raw = _ints(parts, 4, 10)
+        mv = _ints(parts, 14, 10)
+        return kind, {
+            "ms": _int(parts, 2),
+            "capture_id": _int(parts, 3),
+            "raw": raw,
+            "mv": mv,
+            "raw_high": raw[:5],
+            "raw_low": raw[5:],
+            "mv_high": mv[:5],
+            "mv_low": mv[5:],
         }
 
     if kind == "BEST":

@@ -10,6 +10,14 @@ static uint16_t buf[SAMPLE_N];
 static uint8_t tagBits[(SAMPLE_N + 7) / 8];
 static uint8_t idx;
 
+static bool manualCapturing;
+static bool manualCaptureDone;
+static uint8_t manualIdx;
+static uint8_t manualPhase;
+static unsigned long lastManualSampleUs;
+static uint16_t manualBuf[MANUAL_SAMPLE_N * 2];
+static unsigned long manualId;
+
 static inline bool tagGet(uint8_t i) {
   return (tagBits[i >> 3] >> (i & 7)) & 1;
 }
@@ -28,18 +36,13 @@ void measurementInit() {
   digitalWrite(PIN_MOD, LOW);
   sys.last.valid = false;
   capturing = false;
+  manualCapturing = false;
+  manualCaptureDone = false;
   idx = 0;
 }
 
-bool measurementBusy() {
-  return capturing;
-}
-
-Reading measurementLast() {
-  return sys.last;
-}
-
 void measurementStart() {
+  if (manualCapturing) return;
   idx = 0;
   capturing = true;
   modLevel = false;
@@ -52,8 +55,40 @@ void measurementStart() {
   telemetryCaptureStart(sys.captureId);
 }
 
+bool measurementStartManual() {
+  if (capturing || manualCapturing) return false;
+  manualIdx = 0;
+  manualPhase = 0;
+  manualCapturing = true;
+  manualId = ++sys.captureId;
+  digitalWrite(PIN_MOD, HIGH);
+  lastManualSampleUs = micros();
+  sys.status = ST_SAMPLING;
+  telemetryCaptureStart(manualId);
+  return true;
+}
+
+bool measurementBusy() {
+  return capturing || manualCapturing;
+}
+
+bool measurementManualBusy() {
+  return manualCapturing;
+}
+
+bool measurementManualCaptureDone() {
+  if (!manualCaptureDone) return false;
+  manualCaptureDone = false;
+  return true;
+}
+
+Reading measurementLast() {
+  return sys.last;
+}
+
 void measurementCancel() {
   capturing = false;
+  manualCapturing = false;
   digitalWrite(PIN_MOD, LOW);
 }
 
@@ -107,7 +142,33 @@ static void finish() {
   telemetryReading(sys.captureId);
 }
 
+static void finishManual() {
+  digitalWrite(PIN_MOD, LOW);
+  manualCapturing = false;
+  manualCaptureDone = true;
+  sys.status = ST_IDLE;
+  telemetryManualSample(millis(), manualId, manualBuf);
+  telemetryStatus();
+}
+
+static void manualSampleService() {
+  unsigned long now = micros();
+  if ((unsigned long)(now - lastManualSampleUs) < SAMPLE_US) return;
+  lastManualSampleUs = now;
+
+  manualBuf[manualIdx++] = (uint16_t)analogRead(PIN_SENS);
+  if (manualPhase == 0 && manualIdx >= MANUAL_SAMPLE_N) {
+    manualPhase = 1;
+    digitalWrite(PIN_MOD, LOW);
+  }
+  if (manualIdx >= MANUAL_SAMPLE_N * 2) finishManual();
+}
+
 void measurementService() {
+  if (manualCapturing) {
+    manualSampleService();
+    return;
+  }
   if (!capturing) return;
 
   unsigned long now = micros();

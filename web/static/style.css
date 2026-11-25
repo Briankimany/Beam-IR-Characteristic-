@@ -351,6 +351,12 @@ td:last-child { word-break: break-all; color: #8b949e; }
 
 .manual-card { min-height: 170px; }
 .manual-card-wide { grid-column: span 2; }
+.manual-card-full { grid-column: 1 / -1; }
+.summary-value { padding: 6px 8px; border: 1px solid #263042; border-radius: 4px; color: #d6deeb; }
+
+.sample-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.sample-table th, .sample-table td { padding: 5px 6px; border-bottom: 1px solid #1f2937; text-align: left; }
+.sample-table th { color: #7d8ca3; font-weight: 600; }
 
 .hint {
   margin: -2px 0 12px;

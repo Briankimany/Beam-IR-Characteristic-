@@ -11,6 +11,7 @@
 #define MOD_HALF_US 50000UL
 #define SAMPLE_US   5000UL
 #define SAMPLE_N    40
+#define MANUAL_SAMPLE_N 5
 
 #define VREF 1.1f
 

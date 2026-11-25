@@ -107,6 +107,37 @@ void telemetrySeekDir(unsigned long ms, float d, int dir) {
   Serial.println(dir);
 }
 
+void telemetryManual(unsigned long ms, bool modOn, int pin, unsigned long freqHz, uint8_t dutyPct, uint32_t widthUs) {
+  Serial.print(F("EV,MANUAL,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(modOn ? 1 : 0);
+  Serial.print(F(","));
+  Serial.print(pin);
+  Serial.print(F(","));
+  Serial.print(freqHz);
+  Serial.print(F(","));
+  Serial.print(dutyPct);
+  Serial.print(F(","));
+  Serial.println(widthUs);
+}
+
+void telemetryManualSample(unsigned long ms, unsigned long id, const uint16_t *raw) {
+  Serial.print(F("EV,MSAMPLE,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(id);
+  for (uint8_t i = 0; i < MANUAL_SAMPLE_N * 2; i++) {
+    Serial.print(F(","));
+    Serial.print(raw[i]);
+  }
+  for (uint8_t i = 0; i < MANUAL_SAMPLE_N * 2; i++) {
+    Serial.print(F(","));
+    Serial.print((long)(((float)raw[i] * VREF / 1023.0f) * 1000.0f));
+  }
+  Serial.println();
+}
+
 void telemetryBest(unsigned long ms, float bestV, long bestPosUs, long posUs) {
   Serial.print(F("EV,BEST,"));
   Serial.print(ms);
@@ -143,5 +174,5 @@ void telemetryErr(const char *cmd) {
 }
 
 void telemetryHelp() {
-  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL"));
+  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
 }

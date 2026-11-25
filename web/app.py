@@ -11,6 +11,7 @@ from serial_manager import SerialLine, SerialManager
 from store import SessionStore
 
 app = Flask(__name__)
+app.config["DEBUG"] = True
 store = SessionStore()
 manager = SerialManager()
 
@@ -155,4 +156,4 @@ def events_log() -> Response:
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, threaded=True, use_reloader=False)
+    app.run(host="127.0.0.1", port=5000, debug=True, threaded=True, use_reloader=False)

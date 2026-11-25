@@ -53,6 +53,7 @@ class SessionStore:
             "capture_id": 0,
             "last_reading": None,
             "last_raw": None,
+            "last_msample": None,
             "last_best": None,
             "last_done": None,
             "last_command": None,
@@ -60,7 +61,7 @@ class SessionStore:
             "events_seen": 0,
             "counts": {"RX": 0, "TX": 0, "SYS": 0},
             "labels": {"pulse_a": "D5", "pulse_b": "D6"},
-            "manual": {"mod_on": False, "pin": 0, "pin_name": "OFF", "freq_hz": 10, "duty_pct": 50},
+            "manual": {"mod_on": False, "pin": 0, "pin_name": "OFF", "freq_hz": 10, "duty_pct": 50, "width_us": 50000},
             "last_note": None,
         }
 
@@ -120,6 +121,7 @@ class SessionStore:
             snapshot["manual"] = dict(self._state["manual"])
             snapshot["last_reading"] = self._copy_value(self._state["last_reading"])
             snapshot["last_raw"] = self._copy_value(self._state["last_raw"])
+            snapshot["last_msample"] = self._copy_value(self._state["last_msample"])
             snapshot["last_best"] = self._copy_value(self._state["last_best"])
             snapshot["last_done"] = self._copy_value(self._state["last_done"])
             return snapshot
@@ -191,6 +193,10 @@ class SessionStore:
 
         elif event_type == "MANUAL":
             self._state["manual"] = dict(fields)
+
+        elif event_type == "MSAMPLE":
+            self._state["last_msample"] = dict(fields)
+            self._state["capture_id"] = fields.get("capture_id", self._state["capture_id"])
 
         elif event_type == "BEST":
             self._state["last_best"] = dict(fields)
