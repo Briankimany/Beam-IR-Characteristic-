@@ -26,8 +26,11 @@ enum ACState {
 
 static ACState st;
 static int seekDir;
-static float fwd[3];
-static float rev[3];
+static float fwd[SEEK_RUNS_MAX];
+static float rev[SEEK_RUNS_MAX];
+static uint8_t seekRuns = SEEK_RUNS_N;
+static uint32_t seekPulseUs = DIR_PULSE_US;
+static uint8_t climbPulseIdx;
 static int seekIdx;
 static int returnCount;
 static float prevDiff;
@@ -91,10 +94,33 @@ static void pulseMotor(int dir, unsigned int us, uint8_t stage) {
   telemetryPulse(millis(), dir, us, stage);
 }
 
+void autoClimbSetSeekConfig(uint8_t runs, uint32_t pulseUs) {
+  if (runs < 1) runs = 1;
+  if (runs > SEEK_RUNS_MAX) runs = SEEK_RUNS_MAX;
+  if (pulseUs < CLIMB_MIN_US) pulseUs = CLIMB_MIN_US;
+  if (pulseUs > SEEK_MAX_US) pulseUs = SEEK_MAX_US;
+  seekRuns = runs;
+  seekPulseUs = pulseUs;
+}
+
+uint8_t autoClimbSeekRuns() {
+  return seekRuns;
+}
+
+uint32_t autoClimbSeekUs() {
+  return seekPulseUs;
+}
+
+static uint32_t climbPulseUs() {
+  uint32_t us = motorPulseWidthUs();
+  return us < CLIMB_MIN_US ? CLIMB_MIN_US : us;
+}
+
 void autoClimbInit() {
   st = AC_IDLE;
   seekDir = 1;
-  pulse = CLIMB_START_US;
+  pulse = climbPulseUs();
+  climbPulseIdx = 0;
   climbDir = 1;
   positionUs = 0;
   bestPositionUs = 0;
@@ -108,7 +134,8 @@ void autoClimbStart() {
   returnCount = 0;
   stall = 0;
   descentCount = 0;
-  pulse = CLIMB_START_US;
+  pulse = climbPulseUs();
+  climbPulseIdx = 0;
   climbDir = 1;
   prevDiff = 0.0f;
   positionUs = 0;
@@ -145,7 +172,7 @@ void autoClimbService() {
 
     case AC_FWD_PULSE:
       if (!motorBusy()) {
-        pulseMotor(seekDir, DIR_PULSE_US, 0);
+        pulseMotor(seekDir, seekPulseUs, 0);
         st = AC_FWD_WAIT;
       }
       break;
@@ -162,10 +189,10 @@ void autoClimbService() {
         fwd[seekIdx] = sys.last.diffV;
         updateBest(recordReading());
         seekIdx++;
-        if (seekIdx < 3) {
+        if (seekIdx < seekRuns) {
           st = AC_FWD_PULSE;
         } else {
-          returnCount = 3;
+          returnCount = seekRuns;
           st = AC_RETURN;
         }
       }
@@ -174,7 +201,7 @@ void autoClimbService() {
     case AC_RETURN:
       if (!motorBusy()) {
         if (returnCount > 0) {
-          pulseMotor(-seekDir, DIR_PULSE_US, 1);
+          pulseMotor(-seekDir, seekPulseUs, 1);
           returnCount--;
         } else {
           seekIdx = 0;
@@ -185,7 +212,7 @@ void autoClimbService() {
 
     case AC_REV_PULSE:
       if (!motorBusy()) {
-        pulseMotor(-seekDir, DIR_PULSE_US, 0);
+        pulseMotor(-seekDir, seekPulseUs, 0);
         st = AC_REV_WAIT;
       }
       break;
@@ -202,7 +229,7 @@ void autoClimbService() {
         rev[seekIdx] = sys.last.diffV;
         updateBest(recordReading());
         seekIdx++;
-        if (seekIdx < 3) {
+        if (seekIdx < seekRuns) {
           st = AC_REV_PULSE;
         } else {
           st = AC_DECIDE;
@@ -211,13 +238,15 @@ void autoClimbService() {
       break;
 
     case AC_DECIDE: {
-      float D = (fwd[0] - rev[0]) + (fwd[1] - rev[1]) + (fwd[2] - rev[2]);
-      D /= 3.0f;
+      float D = 0.0f;
+      for (int i = 0; i < seekRuns; i++) D += fwd[i] - rev[i];
+      D /= (float)seekRuns;
       climbDir = (D > 0.0f) ? seekDir : -seekDir;
       prevDiff = currentSmooth();
       descentCount = 0;
       stall = 0;
-      pulse = CLIMB_START_US;
+      pulse = climbPulseUs();
+      climbPulseIdx = 0;
       telemetrySeekDir(millis(), D, climbDir);
       telemetryBest(millis(), bestRunDiff, bestPositionUs, positionUs);
       sys.status = ST_CLIMBING;
@@ -244,15 +273,22 @@ void autoClimbService() {
       if (!measurementBusy()) {
         float v = recordReading();
         updateBest(v);
+
+        climbPulseIdx++;
+        if (climbPulseIdx < seekRuns) {
+          st = AC_CLIMB_PULSE;
+          break;
+        }
+        climbPulseIdx = 0;
+
         float d = v - prevDiff;
+        prevDiff = v;
 
         if (d > NOISE_V) {
-          prevDiff = v;
           descentCount = 0;
           stall = 0;
           st = AC_CLIMB_PULSE;
         } else if (d < -NOISE_V) {
-          prevDiff = v;
           stall = 0;
           descentCount++;
           if (descentCount < DESCENT_CONFIRM) {
@@ -269,7 +305,6 @@ void autoClimbService() {
             }
           }
         } else {
-          prevDiff = v;
           descentCount = 0;
           stall++;
           if (stall >= NO_CHANGE_LIMIT) {
@@ -290,7 +325,7 @@ void autoClimbService() {
           finishAuto(REASON_BEST_REACHED);
         } else {
           int dir = remaining > 0 ? 1 : -1;
-          unsigned int step = magnitude > (int32_t)DIR_PULSE_US ? DIR_PULSE_US : (unsigned int)magnitude;
+          unsigned int step = magnitude > (int32_t)seekPulseUs ? seekPulseUs : (unsigned int)magnitude;
           pulseMotor(dir, step, STAGE_RETURN_BEST);
           st = AC_RETURN_BEST_WAIT;
         }

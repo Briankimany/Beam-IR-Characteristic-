@@ -12,12 +12,17 @@
       <h1>Hill Climb Telemetry</h1>
       <span class="subtitle">ADC reference 1.1 V</span>
     </div>
-    <div id="connection" class="badge disconnected">DISCONNECTED</div>
+    <div class="topbar-actions">
+      <button id="resetData">Reset data</button>
+      <div id="connection" class="badge disconnected">DISCONNECTED</div>
+    </div>
   </header>
 
   <nav class="tabs">
-    <button class="tab active" data-view="liveView">Live telemetry</button>
+    <button class="tab active" data-view="analysisView">Analysis</button>
+    <button class="tab" data-view="liveView">Live telemetry</button>
     <button class="tab" data-view="manualView">Manual bench</button>
+    <button class="tab" data-view="scanView">Scan</button>
   </nav>
 
   <section class="panel connection-strip">
@@ -33,7 +38,57 @@
     </div>
   </section>
 
-  <div id="liveView" class="view active">
+  <div id="analysisView" class="view active">
+    <main class="analysis-grid">
+      <section class="panel analysis-main">
+        <div class="panel-head">
+          <h2>Differential voltage</h2>
+          <span class="muted">diff_mv vs time</span>
+        </div>
+        <figure class="chart-card analysis-chart-card">
+          <canvas id="analysisChart"></canvas>
+        </figure>
+      </section>
+      <aside class="panel analysis-stats">
+        <div class="panel-head"><h2>Summarized values</h2></div>
+        <div id="analysisStats" class="summary"></div>
+      </aside>
+      <div class="analysis-lower">
+        <section class="panel analysis-voltage">
+          <div class="panel-head">
+            <h2>ON / OFF voltage</h2>
+            <span class="muted">mV vs time</span>
+          </div>
+          <figure class="chart-card">
+            <canvas id="voltageChart"></canvas>
+          </figure>
+        </section>
+        <section class="panel analysis-fft">
+          <div class="panel-head">
+            <h2>FFT spectrum</h2>
+            <div class="analysis-actions">
+              <span id="fftInfo" class="muted">no data</span>
+              <button id="refreshFft">Refresh</button>
+            </div>
+          </div>
+          <figure class="chart-card">
+            <canvas id="fftChart"></canvas>
+          </figure>
+        </section>
+      </div>
+      <section class="panel analysis-control">
+        <div class="panel-head">
+          <h2>Pulse direction / position</h2>
+          <span id="controlInfo" class="muted">no pulses yet</span>
+        </div>
+        <figure class="chart-card">
+          <canvas id="controlChart"></canvas>
+        </figure>
+      </section>
+    </main>
+  </div>
+
+  <div id="liveView" class="view">
     <main class="dashboard">
       <aside class="sidebar">
         <section class="panel">
@@ -71,16 +126,12 @@
       <section class="panel charts">
         <div class="panel-head">
           <h2>Telemetry</h2>
-          <span class="muted">Live readings and latest raw capture</span>
+          <span class="muted">Live readings</span>
         </div>
-        <div class="chart-grid">
+        <div class="chart-grid single">
           <figure class="chart-card">
             <figcaption>Readings</figcaption>
             <canvas id="readingsChart"></canvas>
-          </figure>
-          <figure class="chart-card">
-            <figcaption>Latest raw capture</figcaption>
-            <canvas id="rawChart"></canvas>
           </figure>
         </div>
       </section>
@@ -126,7 +177,7 @@
         <div class="field-grid">
           <div>
             <label class="field-label" for="pulseFreq">Frequency (Hz)</label>
-            <input id="pulseFreq" type="number" min="1" max="5000" value="10">
+            <input id="pulseFreq" type="number" min="1" max="60" step="0.01" value="60.00">
           </div>
           <div>
             <label class="field-label" for="pulseDuty">Duty cycle (%)</label>
@@ -134,9 +185,48 @@
           </div>
           <div>
             <label class="field-label">Pulse width</label>
-            <div id="pulseWidth" class="summary-value">50.0 ms</div>
+            <div id="pulseWidth" class="summary-value">8.3 ms</div>
           </div>
           <button id="applyPulseSettings">Apply settings</button>
+        </div>
+        <div class="field-grid sampling-grid">
+          <div>
+            <label class="field-label" for="rcR">R (ohms)</label>
+            <input id="rcR" type="number" min="1" step="1000" value="1000000">
+          </div>
+          <div>
+            <label class="field-label" for="rcC">C (F)</label>
+            <input id="rcC" type="text" value="1e-8">
+          </div>
+          <div>
+            <label class="field-label" for="rcX">Settle factor X</label>
+            <input id="rcX" type="number" min="1" max="5" step="0.1" value="1">
+          </div>
+          <div>
+            <label class="field-label" for="fdemHz">F_dem (Hz)</label>
+            <input id="fdemHz" type="number" min="1" max="60" step="0.01" value="10.00">
+          </div>
+          <div>
+            <label class="field-label" for="rcNsamp">N_samp</label>
+            <input id="rcNsamp" type="number" min="1" max="64" step="1" value="16">
+          </div>
+          <button id="applySampling">Apply sampling</button>
+          <div id="samplingInfo" class="muted span-two">F_set 100.00 Hz | settle 10.0 ms | sample 5.0 ms | window 50.0 ms</div>
+        </div>
+        <div class="field-grid">
+          <div>
+            <label class="field-label" for="manualCount">Manual samples / side</label>
+            <input id="manualCount" type="number" min="1" max="10" step="1" value="5">
+          </div>
+          <div>
+            <label class="field-label" for="seekRuns">Runs / side (seek + climb)</label>
+            <input id="seekRuns" type="number" min="1" max="5" step="1" value="3">
+          </div>
+          <div>
+            <label class="field-label" for="seekWidthUs">Seek pulse width (us)</label>
+            <input id="seekWidthUs" type="number" min="100" max="50000" step="100" value="50000">
+          </div>
+          <button id="applyAutoConfig">Apply run settings</button>
         </div>
         <div class="button-grid three">
           <button id="pulseAOn">A PULSE</button>
@@ -151,7 +241,7 @@
           <h2>Stationary manual sample</h2>
           <span id="modState" class="badge disconnected">D9 LOW</span>
         </div>
-        <p class="hint">Motor pulse must finish first. D9 HIGH: 5 readings, then D9 LOW: 5 readings.</p>
+        <p class="hint">Motor pulse must finish first. D9 HIGH then D9 LOW; samples per side are configurable below.</p>
         <label class="field-label" for="sampleLabel">Sample label</label>
         <input id="sampleLabel" placeholder="e.g. peak near UP limit">
         <div class="button-grid two">
@@ -183,6 +273,52 @@
     </div>
   </div>
 
+  <div id="scanView" class="view">
+    <main class="scan-grid">
+      <section class="panel scan-controls">
+        <div class="panel-head">
+          <h2>Vertical scan</h2>
+          <span id="scanState" class="badge disconnected">IDLE</span>
+        </div>
+        <div class="button-grid three">
+          <button id="scanStart">Start scan</button>
+          <button id="scanStop">Stop scan</button>
+          <button id="markTop">Mark top</button>
+        </div>
+        <div id="scanSummary" class="summary"></div>
+        <p class="hint">D6 / B is UP and LEFT. D5 / A is DOWN and RIGHT. Pulse width comes from ACFG and stays fixed.</p>
+      </section>
+
+      <section class="panel scan-chart scan-diff">
+        <div class="panel-head"><h2>Differential voltage</h2><span class="muted">UP then DOWN samples</span></div>
+        <div id="scanDiffChart" class="plot"></div>
+      </section>
+
+      <section class="panel scan-chart scan-voltage">
+        <div class="panel-head"><h2>ON / OFF voltage</h2></div>
+        <div id="scanVoltageChart" class="plot"></div>
+      </section>
+
+      <section class="panel scan-chart scan-pulse">
+        <div class="panel-head"><h2>Pulse width</h2></div>
+        <div id="scanPulseChart" class="plot"></div>
+      </section>
+
+      <section class="panel scan-samples">
+        <div class="panel-head"><h2>Scan samples</h2></div>
+        <div class="scan-table-wrap">
+          <table class="sample-table">
+            <thead>
+              <tr><th>TIME</th><th>CYCLE</th><th>PHASE</th><th>PULSE</th><th>ON</th><th>OFF</th><th>DIFF</th></tr>
+            </thead>
+            <tbody id="scanSampleBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/vendor/plotly.min.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

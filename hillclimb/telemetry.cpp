@@ -15,6 +15,7 @@ static const __FlashStringHelper *statusName() {
     case ST_SEEKING:  return F("SEEKING");
     case ST_CLIMBING: return F("CLIMBING");
     case ST_DONE:     return F("DONE");
+    case ST_SCANNING: return F("SCANNING");
     default:          return F("IDLE");
   }
 }
@@ -53,7 +54,7 @@ void telemetryCaptureStart(unsigned long id) {
   Serial.println(millis());
 }
 
-void telemetryRaw(unsigned long id, const uint16_t *raw, const uint8_t *tagBytes, uint8_t count) {
+void telemetryRaw(unsigned long id, const uint16_t *raw, const uint8_t *tagBytes, const uint8_t *validBytes, uint32_t dtUs, uint8_t count) {
   uint8_t bytes = (count + 7) / 8;
 
   Serial.print(F("RAW,"));
@@ -63,6 +64,13 @@ void telemetryRaw(unsigned long id, const uint16_t *raw, const uint8_t *tagBytes
     if (tagBytes[b] < 16) Serial.print(F("0"));
     Serial.print(tagBytes[b], HEX);
   }
+  Serial.print(F(","));
+  for (uint8_t b = 0; b < bytes; b++) {
+    if (validBytes[b] < 16) Serial.print(F("0"));
+    Serial.print(validBytes[b], HEX);
+  }
+  Serial.print(F(","));
+  Serial.print(dtUs);
   for (uint8_t i = 0; i < count; i++) {
     Serial.print(F(","));
     Serial.print(raw[i]);
@@ -107,35 +115,91 @@ void telemetrySeekDir(unsigned long ms, float d, int dir) {
   Serial.println(dir);
 }
 
-void telemetryManual(unsigned long ms, bool modOn, int pin, unsigned long freqHz, uint8_t dutyPct, uint32_t widthUs) {
-  Serial.print(F("EV,MANUAL,"));
+void telemetryManual(unsigned long ms, bool modOn, int pin, float freqHz, uint8_t dutyPct, uint32_t widthUs) {
+  Serial.print(F("MANUAL,"));
   Serial.print(ms);
   Serial.print(F(","));
-  Serial.print(modOn ? 1 : 0);
-  Serial.print(F(","));
+  Serial.print(modOn ? F("MOD_ON") : F("MOD_OFF"));
+  Serial.print(F(",PIN_"));
   Serial.print(pin);
   Serial.print(F(","));
-  Serial.print(freqHz);
+  Serial.print(freqHz, 2);
   Serial.print(F(","));
-  Serial.print(dutyPct);
+  Serial.print((unsigned int)dutyPct);
   Serial.print(F(","));
   Serial.println(widthUs);
 }
 
-void telemetryManualSample(unsigned long ms, unsigned long id, const uint16_t *raw) {
+void telemetryManualSample(unsigned long ms, unsigned long id, const uint16_t *raw, uint8_t count) {
   Serial.print(F("EV,MSAMPLE,"));
   Serial.print(ms);
   Serial.print(F(","));
   Serial.print(id);
-  for (uint8_t i = 0; i < MANUAL_SAMPLE_N * 2; i++) {
+  Serial.print(F(","));
+  Serial.print((unsigned int)count);
+  for (uint8_t i = 0; i < count * 2; i++) {
     Serial.print(F(","));
     Serial.print(raw[i]);
   }
-  for (uint8_t i = 0; i < MANUAL_SAMPLE_N * 2; i++) {
+  for (uint8_t i = 0; i < count * 2; i++) {
     Serial.print(F(","));
     Serial.print((long)(((float)raw[i] * VREF / 1023.0f) * 1000.0f));
   }
   Serial.println();
+}
+
+void telemetryAutoConfig(unsigned long ms, uint8_t manualCount, uint8_t seekRuns, uint32_t seekUs) {
+  Serial.print(F("EV,ACFG,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print((unsigned int)manualCount);
+  Serial.print(F(","));
+  Serial.print((unsigned int)seekRuns);
+  Serial.print(F(","));
+  Serial.println(seekUs);
+}
+
+void telemetryScanStart(unsigned long ms, uint16_t scanId, uint32_t pulseUs) {
+  Serial.print(F("EV,SCAN_START,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(scanId);
+  Serial.print(F(","));
+  Serial.println(pulseUs);
+}
+
+void telemetryScanSample(unsigned long ms, uint16_t scanId, uint32_t cycle, uint8_t phase, int dir, uint32_t pulseUs, unsigned long captureId) {
+  Serial.print(F("EV,SCAN_SAMPLE,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(scanId);
+  Serial.print(F(","));
+  Serial.print(cycle);
+  Serial.print(F(","));
+  Serial.print(phase);
+  Serial.print(F(","));
+  Serial.print(dir);
+  Serial.print(F(","));
+  Serial.print(pulseUs);
+  Serial.print(F(","));
+  Serial.print(captureId);
+  Serial.print(F(","));
+  Serial.print(toMv(sys.last.onV));
+  Serial.print(F(","));
+  Serial.print(toMv(sys.last.offV));
+  Serial.print(F(","));
+  Serial.println(toMv(sys.last.diffV));
+}
+
+void telemetryScanEnd(unsigned long ms, uint16_t scanId, uint8_t reason, uint32_t sampleCount) {
+  Serial.print(F("EV,SCAN_END,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(scanId);
+  Serial.print(F(","));
+  Serial.print(reason);
+  Serial.print(F(","));
+  Serial.println(sampleCount);
 }
 
 void telemetryBest(unsigned long ms, float bestV, long bestPosUs, long posUs) {
@@ -163,6 +227,27 @@ void telemetryDone(unsigned long ms, uint8_t reason) {
   Serial.println(reason);
 }
 
+void telemetrySampling(unsigned long ms, float ROhms, float CFarads, float X, float FdemHz, uint16_t Nsamp, float FsetHz, float settleUs, float sampleUs) {
+  Serial.print(F("SAMPLING,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(ROhms, 0);
+  Serial.print(F(","));
+  Serial.print(CFarads, 10);
+  Serial.print(F(","));
+  Serial.print(X, 2);
+  Serial.print(F(","));
+  Serial.print(FdemHz, 2);
+  Serial.print(F(","));
+  Serial.print(Nsamp);
+  Serial.print(F(","));
+  Serial.print(FsetHz, 2);
+  Serial.print(F(","));
+  Serial.print(settleUs, 1);
+  Serial.print(F(","));
+  Serial.println(sampleUs, 2);
+}
+
 void telemetryAck(const char *cmd) {
   Serial.print(F("ACK,"));
   Serial.println(cmd);
@@ -174,5 +259,5 @@ void telemetryErr(const char *cmd) {
 }
 
 void telemetryHelp() {
-  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
+  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;SCFG <R> <C> <X> <Fdem> <Nsamp>;ACFG <samples> <seekRuns> <seekUs>;SCAN START;SCAN STOP;SCAN;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
 }

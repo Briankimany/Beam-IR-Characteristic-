@@ -11,7 +11,7 @@ struct Reading {
 };
 
 enum Mode { MODE_SAMPLE, MODE_HILL };
-enum Status { ST_IDLE, ST_SAMPLING, ST_SEEKING, ST_CLIMBING, ST_DONE };
+enum Status { ST_IDLE, ST_SAMPLING, ST_SEEKING, ST_CLIMBING, ST_DONE, ST_SCANNING };
 
 struct SystemState {
   Mode mode;

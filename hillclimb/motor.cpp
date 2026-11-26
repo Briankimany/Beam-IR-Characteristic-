@@ -9,7 +9,7 @@ static volatile bool manualPulseDone;
 static volatile int activeDir = 0;
 static unsigned long pulseStartUs;
 static uint32_t pulseWidthUs;
-static unsigned long pulseFreqHz = 10;
+static float pulseFreqHz = 60.0f;
 static uint8_t pulseDutyPct = 50;
 static uint32_t configuredWidthUs = 50000;
 static bool directWidth = false;
@@ -124,9 +124,9 @@ void motorStop() {
   finishPulse();
 }
 
-void motorSetPulseConfig(unsigned long hz, uint8_t dutyPct) {
-  if (hz < 1) hz = 1;
-  if (hz > 5000) hz = 5000;
+void motorSetPulseConfig(float hz, uint8_t dutyPct) {
+  if (hz < 1.0f) hz = 1.0f;
+  if (hz > 60.0f) hz = 60.0f;
   if (dutyPct < 10) dutyPct = 10;
   if (dutyPct > 90) dutyPct = 90;
   pulseFreqHz = hz;
@@ -143,12 +143,13 @@ void motorSetPulseWidthUs(uint32_t us) {
 
 uint32_t motorPulseWidthUs() {
   if (directWidth) return configuredWidthUs;
-  uint32_t period = 1000000UL / pulseFreqHz;
-  uint32_t width = (period * pulseDutyPct) / 100UL;
-  return width < 1 ? 1 : width;
+  float period = 1000000.0f / pulseFreqHz;
+  float width = period * (float)pulseDutyPct / 100.0f;
+  uint32_t value = (uint32_t)(width + 0.5f);
+  return value < 1 ? 1 : value;
 }
 
-unsigned long motorPulseFreqHz() {
+float motorPulseFreqHz() {
   return pulseFreqHz;
 }
 

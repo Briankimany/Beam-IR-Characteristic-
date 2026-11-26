@@ -10,10 +10,18 @@ from pathlib import Path
 from typing import Any
 
 from parser import event_json, parse_line
+from scan import analyze_scan
 from serial_manager import SerialLine
 
 MODE_NAMES = {0: "SAMPLE", 1: "HILL"}
-STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE"}
+STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING"}
+
+
+def _as_int(value: Any) -> int:
+    try:
+        return int(float(value))
+    except (TypeError, ValueError):
+        return 0
 
 
 class SessionStore:
@@ -22,6 +30,7 @@ class SessionStore:
         self._history: deque[dict[str, Any]] = deque(maxlen=history_limit)
         self._subscribers: set[queue.Queue] = set()
         self._seq = 0
+        self._scans: dict[int, dict[str, Any]] = {}
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.log_dir = Path(log_dir).resolve()
@@ -38,7 +47,10 @@ class SessionStore:
         self._writer.writeheader()
         self._csv_file.flush()
 
-        self._state: dict[str, Any] = {
+        self._state: dict[str, Any] = self._default_state()
+
+    def _default_state(self) -> dict[str, Any]:
+        return {
             "mode": "SAMPLE",
             "mode_id": 0,
             "status": "IDLE",
@@ -55,7 +67,23 @@ class SessionStore:
             "last_raw": None,
             "last_msample": None,
             "last_best": None,
+            "last_pulse": None,
+            "last_seekdir": None,
+            "last_sampling": None,
+            "last_acfg": None,
             "last_done": None,
+            "last_scan_start": None,
+            "last_scan_sample": None,
+            "last_scan_end": None,
+            "scan_top_ms": None,
+            "scan": {
+                "active": False,
+                "id": 0,
+                "pulse_us": 0,
+                "phase": None,
+                "cycle_index": 0,
+                "sample_count": 0,
+            },
             "last_command": None,
             "last_response": None,
             "events_seen": 0,
@@ -113,6 +141,106 @@ class SessionStore:
             events = [event for event in self._history if event["seq"] > since]
             return events[-limit:]
 
+    def analysis_events(self, limit: int = 20000) -> list[dict[str, Any]]:
+        with self._lock:
+            events = [event for event in self._history if event["type"] in ("READING", "BEST", "MAX", "PULSE", "SEEKDIR", "DONE")]
+            return events[-limit:]
+
+    def raw_events(self, limit: int = 1000) -> list[dict[str, Any]]:
+        with self._lock:
+            events = [event for event in self._history if event["type"] == "RAW"]
+            return events[-limit:]
+
+    def reading_events(self, limit: int = 20000) -> list[dict[str, Any]]:
+        with self._lock:
+            events = [event for event in self._history if event["type"] == "READING"]
+            return events[-limit:]
+
+    def scan_events(self, limit: int = 20000) -> list[dict[str, Any]]:
+        with self._lock:
+            events = [event for event in self._history
+                      if event["type"] in ("SCAN_START", "SCAN_SAMPLE", "SCAN_END", "SCAN_TOP")]
+            return events[-limit:]
+
+    def scan_ids(self) -> list[int]:
+        with self._lock:
+            return sorted(self._scans, reverse=True)
+
+    def scan_dataset(self, scan_id: int) -> dict[str, Any] | None:
+        try:
+            value = int(scan_id)
+        except (TypeError, ValueError):
+            return None
+        with self._lock:
+            record = self._scans.get(value)
+            if not record:
+                return None
+            start_ms = record.get("start_ms")
+            source_samples = list(record.get("samples", []))
+            if start_ms is None and source_samples:
+                start_ms = _as_int(source_samples[0].get("ms"))
+            start_ms = _as_int(start_ms)
+            samples = []
+            for sample in source_samples:
+                ms = _as_int(sample.get("ms"))
+                samples.append({
+                    "time_ms": max(0, ms - start_ms),
+                    "cycle_index": _as_int(sample.get("cycle_index")),
+                    "phase": sample.get("phase", "UNKNOWN"),
+                    "phase_id": _as_int(sample.get("phase_id")),
+                    "pulse_direction": _as_int(sample.get("dir")),
+                    "pulse_us": _as_int(sample.get("pulse_us")),
+                    "capture_id": _as_int(sample.get("capture_id")),
+                    "on_mv": _as_int(sample.get("on_mv")),
+                    "off_mv": _as_int(sample.get("off_mv")),
+                    "diff_mv": _as_int(sample.get("diff_mv")),
+                })
+            end_ms = record.get("end_ms")
+            last_ms = _as_int(end_ms) if end_ms is not None else (
+                _as_int(source_samples[-1].get("ms")) if source_samples else start_ms
+            )
+            duration_ms = max(0, last_ms - start_ms)
+            return {
+                "scan_id": value,
+                "axis": "vertical",
+                "pulse_width_us": _as_int(record.get("pulse_us")),
+                "top_set_manually": self._state["scan_top_ms"] is not None,
+                "top_mark_ms": self._state["scan_top_ms"],
+                "started_ms": start_ms,
+                "ended_ms": end_ms,
+                "duration_ms": duration_ms,
+                "reason": record.get("reason"),
+                "reason_name": record.get("reason_name"),
+                "sample_count": len(samples),
+                "samples": samples,
+            }
+
+    def scan_analysis(self, scan_id: int) -> dict[str, Any] | None:
+        data = self.scan_dataset(scan_id)
+        if not data:
+            return None
+        snapshot = self.state()
+        data["analysis"] = analyze_scan(data, snapshot.get("last_raw"), snapshot.get("last_sampling"))
+        return data
+
+    def reset(self) -> None:
+        with self._lock:
+            labels = dict(self._state["labels"])
+            manual = dict(self._state["manual"])
+            self._history.clear()
+            self._scans.clear()
+            self._seq = 0
+            self._state = self._default_state()
+            self._state["labels"] = labels
+            self._state["manual"] = manual
+            self._raw_file.seek(0)
+            self._raw_file.truncate()
+            self._raw_file.flush()
+            self._csv_file.seek(0)
+            self._csv_file.truncate()
+            self._writer.writeheader()
+            self._csv_file.flush()
+
     def state(self) -> dict[str, Any]:
         with self._lock:
             snapshot = dict(self._state)
@@ -123,7 +251,15 @@ class SessionStore:
             snapshot["last_raw"] = self._copy_value(self._state["last_raw"])
             snapshot["last_msample"] = self._copy_value(self._state["last_msample"])
             snapshot["last_best"] = self._copy_value(self._state["last_best"])
+            snapshot["last_pulse"] = self._copy_value(self._state["last_pulse"])
+            snapshot["last_seekdir"] = self._copy_value(self._state["last_seekdir"])
+            snapshot["last_sampling"] = self._copy_value(self._state["last_sampling"])
+            snapshot["last_acfg"] = self._copy_value(self._state["last_acfg"])
             snapshot["last_done"] = self._copy_value(self._state["last_done"])
+            snapshot["last_scan_start"] = self._copy_value(self._state["last_scan_start"])
+            snapshot["last_scan_sample"] = self._copy_value(self._state["last_scan_sample"])
+            snapshot["last_scan_end"] = self._copy_value(self._state["last_scan_end"])
+            snapshot["scan"] = dict(self._state["scan"])
             return snapshot
 
     def close(self) -> None:
@@ -162,6 +298,9 @@ class SessionStore:
                     self._state["labels"][key] = fields.get("value", "")
             elif event_type == "NOTE":
                 self._state["last_note"] = fields.get("text", "")
+            elif event_type == "SCAN_TOP":
+                self._state["scan_top_ms"] = _as_int(fields.get("ms"))
+                self._state["scan"]["top_mark_ms"] = self._state["scan_top_ms"]
 
         elif event_type == "MODE":
             self._state["mode_id"] = fields.get("mode_id", 0)
@@ -189,6 +328,8 @@ class SessionStore:
                 "count": fields.get("count", 0),
                 "values": list(fields.get("values", [])),
                 "phases": list(fields.get("phases", [])),
+                "valid": list(fields.get("valid", [])),
+                "dt_us": fields.get("dt_us", 0),
             }
 
         elif event_type == "MANUAL":
@@ -207,8 +348,85 @@ class SessionStore:
         elif event_type == "MAX":
             self._state["max_mv"] = fields.get("max_mv", self._state["max_mv"])
 
+        elif event_type == "PULSE":
+            self._state["last_pulse"] = dict(fields)
+
+        elif event_type == "SEEKDIR":
+            self._state["last_seekdir"] = dict(fields)
+
+        elif event_type == "SAMPLING":
+            self._state["last_sampling"] = dict(fields)
+
+        elif event_type == "ACFG":
+            self._state["last_acfg"] = dict(fields)
+
         elif event_type == "DONE":
             self._state["last_done"] = dict(fields)
+
+        elif event_type == "SCAN_START":
+            scan_id = _as_int(fields.get("scan_id"))
+            self._scans[scan_id] = {
+                "id": scan_id,
+                "start_ms": _as_int(fields.get("ms")),
+                "pulse_us": _as_int(fields.get("pulse_us")),
+                "samples": [],
+                "end_ms": None,
+                "reason": None,
+                "reason_name": None,
+            }
+            self._state["last_scan_start"] = dict(fields)
+            self._state["last_scan_sample"] = None
+            self._state["last_scan_end"] = None
+            self._state["scan"] = {
+                "active": True,
+                "id": scan_id,
+                "pulse_us": _as_int(fields.get("pulse_us")),
+                "phase": None,
+                "cycle_index": 0,
+                "sample_count": 0,
+                "top_mark_ms": self._state["scan_top_ms"],
+            }
+
+        elif event_type == "SCAN_SAMPLE":
+            scan_id = _as_int(fields.get("scan_id"))
+            record = self._scans.setdefault(scan_id, {
+                "id": scan_id,
+                "start_ms": 0,
+                "pulse_us": _as_int(fields.get("pulse_us")),
+                "samples": [],
+                "end_ms": None,
+                "reason": None,
+                "reason_name": None,
+            })
+            record["samples"].append(dict(fields))
+            if not record.get("pulse_us"):
+                record["pulse_us"] = _as_int(fields.get("pulse_us"))
+            self._state["last_scan_sample"] = dict(fields)
+            scan_state = self._state["scan"]
+            scan_state["active"] = True
+            scan_state["id"] = scan_id
+            scan_state["pulse_us"] = _as_int(fields.get("pulse_us"))
+            scan_state["phase"] = fields.get("phase")
+            scan_state["cycle_index"] = _as_int(fields.get("cycle_index"))
+            scan_state["sample_count"] = len(record["samples"])
+
+        elif event_type == "SCAN_END":
+            scan_id = _as_int(fields.get("scan_id"))
+            record = self._scans.setdefault(scan_id, {
+                "id": scan_id,
+                "start_ms": 0,
+                "pulse_us": 0,
+                "samples": [],
+                "end_ms": None,
+                "reason": None,
+                "reason_name": None,
+            })
+            record["end_ms"] = _as_int(fields.get("ms"))
+            record["reason"] = _as_int(fields.get("reason"))
+            record["reason_name"] = fields.get("reason_name")
+            self._state["last_scan_end"] = dict(fields)
+            self._state["scan"]["active"] = False
+            self._state["scan"]["sample_count"] = _as_int(fields.get("sample_count"))
 
         elif kind == "command":
             self._state["last_command"] = fields.get("cmd")

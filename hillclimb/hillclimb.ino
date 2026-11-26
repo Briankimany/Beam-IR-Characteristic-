@@ -4,6 +4,7 @@
 #include "measurement.h"
 #include "motor.h"
 #include "auto_climb.h"
+#include "scan.h"
 #include "serial_console.h"
 #include "telemetry.h"
 #include "display.h"
@@ -19,6 +20,7 @@ void statePushReading(float v) {
 }
 
 void runActiveMode(uint8_t reason) {
+  if (scanActive()) return;
   autoClimbStop(reason);
   motorStop();
   measurementCancel();
@@ -72,6 +74,7 @@ void setup() {
   motorInit();
   measurementInit();
   autoClimbInit();
+  scanInit();
   displayInit();
   telemetryInit();
   consoleInit();
@@ -83,7 +86,7 @@ void setup() {
 void loop() {
   consoleService();
 
-  if (buttonPressed(modeState, modeLast, modeTime, PIN_MODE_BTN)) {
+  if (buttonPressed(modeState, modeLast, modeTime, PIN_MODE_BTN) && !scanActive()) {
     autoClimbStop(3);
     motorStop();
     measurementCancel();
@@ -101,5 +104,6 @@ void loop() {
   motorService();
   measurementService();
   autoClimbService();
+  scanService();
   displayService();
 }

@@ -4,6 +4,7 @@ const els = {
   connect: document.getElementById("connect"),
   disconnect: document.getElementById("disconnect"),
   connection: document.getElementById("connection"),
+  resetData: document.getElementById("resetData"),
   portInfo: document.getElementById("portInfo"),
   commandInput: document.getElementById("commandInput"),
   sendCommand: document.getElementById("sendCommand"),
@@ -21,10 +22,39 @@ const els = {
   eventsBody: document.getElementById("eventsBody"),
   logScroll: document.getElementById("logScroll"),
   readingsChart: document.getElementById("readingsChart"),
-  rawChart: document.getElementById("rawChart"),
+  analysisChart: document.getElementById("analysisChart"),
+  voltageChart: document.getElementById("voltageChart"),
+  fftChart: document.getElementById("fftChart"),
+  fftInfo: document.getElementById("fftInfo"),
+  controlChart: document.getElementById("controlChart"),
+  controlInfo: document.getElementById("controlInfo"),
+  rcR: document.getElementById("rcR"),
+  rcC: document.getElementById("rcC"),
+  rcX: document.getElementById("rcX"),
+  fdemHz: document.getElementById("fdemHz"),
+  rcNsamp: document.getElementById("rcNsamp"),
+  samplingInfo: document.getElementById("samplingInfo"),
+  applySampling: document.getElementById("applySampling"),
+  manualCount: document.getElementById("manualCount"),
+  seekRuns: document.getElementById("seekRuns"),
+  seekWidthUs: document.getElementById("seekWidthUs"),
+  applyAutoConfig: document.getElementById("applyAutoConfig"),
+  refreshFft: document.getElementById("refreshFft"),
+  analysisStats: document.getElementById("analysisStats"),
   tabs: document.querySelectorAll(".tab"),
+  analysisView: document.getElementById("analysisView"),
   liveView: document.getElementById("liveView"),
   manualView: document.getElementById("manualView"),
+  scanView: document.getElementById("scanView"),
+  scanStart: document.getElementById("scanStart"),
+  scanStop: document.getElementById("scanStop"),
+  markTop: document.getElementById("markTop"),
+  scanState: document.getElementById("scanState"),
+  scanSummary: document.getElementById("scanSummary"),
+  scanDiffChart: document.getElementById("scanDiffChart"),
+  scanVoltageChart: document.getElementById("scanVoltageChart"),
+  scanPulseChart: document.getElementById("scanPulseChart"),
+  scanSampleBody: document.getElementById("scanSampleBody"),
   modState: document.getElementById("modState"),
   pulseState: document.getElementById("pulseState"),
   captureState: document.getElementById("captureState"),
@@ -32,6 +62,8 @@ const els = {
   labelA: document.getElementById("labelA"),
   labelB: document.getElementById("labelB"),
   labelPreview: document.getElementById("labelPreview"),
+  pulseAOn: document.getElementById("pulseAOn"),
+  pulseBOn: document.getElementById("pulseBOn"),
   pulseFreq: document.getElementById("pulseFreq"),
   pulseDuty: document.getElementById("pulseDuty"),
   pulseWidth: document.getElementById("pulseWidth"),
@@ -44,7 +76,19 @@ const els = {
 
 let lastSeq = 0;
 let readingHistory = [];
-let latestRaw = null;
+let analysisHistory = [];
+let latestBest = null;
+let latestMax = null;
+let analysisHoverIndex = null;
+let controlHistory = [];
+let stream = null;
+let fftTimer = null;
+let fftPayload = null;
+let scanDataset = emptyScanDataset();
+let scanStartMs = null;
+let scanRunning = false;
+let scanTopMs = null;
+const plotlyConfig = { displaylogo: false, responsive: true, scrollZoom: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] };
 
 function formatV(mv) {
   const value = Number(mv || 0) / 1000;
@@ -55,11 +99,227 @@ function formatPos(us) {
   return String(Number(us || 0)) + " us";
 }
 
+function emptyScanDataset() {
+  return {
+    scan_id: 0,
+    axis: "vertical",
+    pulse_width_us: 0,
+    top_mark_ms: null,
+    started_ms: null,
+    ended_ms: null,
+    duration_ms: 0,
+    sample_count: 0,
+    samples: [],
+  };
+}
+
+function scanNumber(value, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number) ? number : fallback;
+}
+
+function scanPlotLayout(title, yTitle) {
+  return {
+    title: { text: title, font: { size: 12 } },
+    paper_bgcolor: "#111827",
+    plot_bgcolor: "#0d1117",
+    font: { color: "#9fb3c8", family: "monospace", size: 10 },
+    margin: { l: 55, r: 18, t: 35, b: 45 },
+    xaxis: { title: "time (s)", gridcolor: "#1f2937", zerolinecolor: "#34415a" },
+    yaxis: { title: yTitle, gridcolor: "#1f2937", zerolinecolor: "#34415a" },
+    legend: { orientation: "h", y: 1.18, x: 0 },
+    hovermode: "closest",
+  };
+}
+
+function plotlyLines(element, traces, title, yTitle) {
+  if (!element) return;
+  if (!window.Plotly) {
+    element.textContent = "Plotly.js unavailable";
+    return;
+  }
+  window.Plotly.react(element, traces, scanPlotLayout(title, yTitle), plotlyConfig);
+}
+
+function scanPhaseSamples(samples, phase) {
+  return samples.filter((sample) => sample.phase === phase);
+}
+
+function scanTrace(samples, key, name, color, dash, unit) {
+  const line = { color, width: 2 };
+  if (dash) line.dash = dash;
+  const label = unit || "mV";
+  return {
+    x: samples.map((sample) => scanNumber(sample.time_ms, 0) / 1000),
+    y: samples.map((sample) => scanNumber(sample[key], 0)),
+    type: "scatter",
+    mode: "lines+markers",
+    name,
+    line,
+    marker: { color, size: 4 },
+    hovertemplate: name + "<br>%{x:.3f} s<br>%{y:.1f} " + label + "<extra></extra>",
+  };
+}
+
+function scanTopTrace(samples) {
+  const topValue = scanDataset.top_mark_ms !== null ? Number(scanDataset.top_mark_ms) : Number(scanTopMs);
+  const startValue = Number(scanDataset.started_ms);
+  if (!Number.isFinite(topValue) || !Number.isFinite(startValue)) return null;
+  const time = Math.max(0, (topValue - startValue) / 1000);
+  const values = samples.map((sample) => scanNumber(sample.diff_mv, 0));
+  const low = values.length ? Math.min(...values) : 0;
+  const high = values.length ? Math.max(...values) : 1;
+  return {
+    x: [time, time],
+    y: [low - 1, high + 1],
+    type: "scatter",
+    mode: "lines",
+    name: "TOP",
+    line: { color: "#f2cc60", width: 2, dash: "dash" },
+    hovertemplate: "TOP<extra></extra>",
+  };
+}
+
+function renderScanSummary(samples, analysis) {
+  if (!els.scanSummary) return;
+  const values = samples.map((sample) => scanNumber(sample.diff_mv, 0));
+  const peak = analysis ? scanNumber(analysis.max_mv, 0) : (values.length ? Math.max(...values) : 0);
+  const low = analysis ? scanNumber(analysis.min_mv, 0) : (values.length ? Math.min(...values) : 0);
+  const net = analysis ? scanNumber(analysis.net_mv, 0) : (values.length ? values[values.length - 1] - values[0] : 0);
+  const cycles = analysis ? scanNumber(analysis.cycle_count, 0) : Math.ceil(samples.length / 2);
+  const count = analysis ? scanNumber(analysis.sample_count, samples.length) : samples.length;
+  const pulse = scanNumber(scanDataset.pulse_width_us, 0);
+  let top = "not set";
+  if (scanDataset.top_mark_ms !== null || scanTopMs !== null) {
+    const marked = scanNumber(scanDataset.top_mark_ms, scanNumber(scanTopMs, 0));
+    const start = Number(scanDataset.started_ms);
+    if (Number.isFinite(start)) top = ((marked - start) / 1000).toFixed(2) + " s";
+    else top = "marked";
+  }
+  const rows = [
+    ["STATE", scanRunning ? "SCANNING" : "IDLE"],
+    ["SCAN", scanDataset.scan_id ? "#" + scanDataset.scan_id : "none"],
+    ["PULSE", widthText(pulse)],
+    ["SAMPLES", String(count)],
+    ["CYCLES", String(cycles)],
+    ["DURATION", (scanNumber(scanDataset.duration_ms, 0) / 1000).toFixed(2) + " s"],
+    ["PEAK", formatV(peak)],
+    ["MIN", formatV(low)],
+    ["NET", formatV(net)],
+    ["TOP", top],
+  ];
+  els.scanSummary.innerHTML = "";
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    const name = document.createElement("span");
+    const data = document.createElement("strong");
+    name.textContent = label;
+    data.textContent = value;
+    row.appendChild(name);
+    row.appendChild(data);
+    els.scanSummary.appendChild(row);
+  }
+}
+
+function renderScanSamples(samples) {
+  if (!els.scanSampleBody) return;
+  els.scanSampleBody.innerHTML = "";
+  const rows = samples.slice(-500).reverse();
+  for (const sample of rows) {
+    const direction = scanNumber(sample.pulse_direction, 0) < 0 ? "UP / B" : "DOWN / A";
+    const values = [
+      (scanNumber(sample.time_ms, 0) / 1000).toFixed(3) + " s",
+      String(scanNumber(sample.cycle_index, 0)),
+      String(sample.phase || ""),
+      direction,
+      formatV(sample.on_mv),
+      formatV(sample.off_mv),
+      formatV(sample.diff_mv),
+    ];
+    const row = document.createElement("tr");
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    }
+    els.scanSampleBody.appendChild(row);
+  }
+}
+
+function updateScanControls() {
+  if (!els.scanStart || !els.scanStop || !els.scanState) return;
+  const connected = Boolean(els.connection && els.connection.classList.contains("connected"));
+  els.scanStart.disabled = !connected || scanRunning;
+  els.scanStop.disabled = !connected || !scanRunning;
+  setBadge(els.scanState, scanRunning, "SCANNING", "IDLE");
+}
+
+function renderScan(data) {
+  if (data) scanDataset = data;
+  const samples = Array.isArray(scanDataset.samples) ? scanDataset.samples : [];
+  const up = scanPhaseSamples(samples, "UP");
+  const down = scanPhaseSamples(samples, "DOWN");
+  const diffTraces = [
+    scanTrace(up, "diff_mv", "UP", "#56d364"),
+    scanTrace(down, "diff_mv", "DOWN", "#f85149"),
+  ];
+  const topTrace = scanTopTrace(samples);
+  if (topTrace) diffTraces.push(topTrace);
+  plotlyLines(els.scanDiffChart, diffTraces, "Differential voltage by phase", "mV");
+  plotlyLines(els.scanVoltageChart, [
+    scanTrace(samples, "on_mv", "ON", "#56d364"),
+    scanTrace(samples, "off_mv", "OFF", "#58a6ff"),
+  ], "ON / OFF voltage", "mV");
+  plotlyLines(els.scanPulseChart, [
+    scanTrace(up, "pulse_us", "UP", "#56d364", "dot", "us"),
+    scanTrace(down, "pulse_us", "DOWN", "#f85149", "dot", "us"),
+  ], "ACFG pulse width by phase", "us");
+  renderScanSummary(samples, scanDataset.analysis);
+  renderScanSamples(samples);
+  updateScanControls();
+}
+
+async function loadLatestScan() {
+  try {
+    const list = await api("/api/scans");
+    const active = (list.scans || []).find((row) => row.active) || (list.scans || [])[0];
+    if (!active) {
+      scanRunning = false;
+      renderScan(emptyScanDataset());
+      return;
+    }
+    const data = await api("/api/scans/" + active.scan_id);
+    scanRunning = Boolean(active.active);
+    if (data.top_mark_ms !== null && data.top_mark_ms !== undefined) scanTopMs = Number(data.top_mark_ms);
+    renderScan(data);
+  } catch (error) {
+    els.lastResponse.textContent = error.message;
+  }
+}
+
+async function startScan() {
+  await sendCommand("SCAN START");
+}
+
+async function stopScan() {
+  await sendCommand("SCAN STOP");
+}
+
+async function markScanTop() {
+  await annotate("SCAN_TOP", "top");
+}
+
 async function api(path, options) {
   const response = await fetch(path, options);
-  const data = await response.json();
+  const text = await response.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch (error) {
+    throw new Error(response.ok ? "server returned non-JSON" : "server endpoint missing; restart Flask");
+  }
   if (!response.ok || data.ok === false) {
-    throw new Error(data.error || "request failed");
+    throw new Error(data.error || ("request failed (" + response.status + ")"));
   }
   return data;
 }
@@ -70,18 +330,19 @@ function setBadge(element, on, onText, offText) {
 }
 
 function widthText(us) {
-  const value = Math.max(1, Math.round(Number(us) || 1));
-  return value < 1000 ? value + " us" : (value / 1000).toFixed(1) + " ms";
+  const value = Math.max(0, Number(us) || 0);
+  if (value < 1000) return value.toFixed(value % 1 ? 1 : 0) + " us";
+  return (value / 1000).toFixed(2) + " ms";
 }
 
 function derivedWidthUs(freq, duty) {
-  const hz = Math.max(1, Math.min(5000, Number(freq) || 10));
+  const hz = Math.max(1, Math.min(60, Number(freq) || 10));
   const pct = Math.max(10, Math.min(90, Number(duty) || 50));
-  return Math.max(1, Math.round(1000000 / hz * pct / 100));
+  return Math.max(1, 1000000 / hz * pct / 100);
 }
 
 function pulseWidthText(freq, duty, widthUs) {
-  const reported = Math.round(Number(widthUs) || 0);
+  const reported = Number(widthUs) || 0;
   return widthText(reported >= 1 ? reported : derivedWidthUs(freq, duty));
 }
 
@@ -97,14 +358,14 @@ function setManualFields(manual) {
   setBadge(els.pulseState, direction !== "OFF", direction, "OFF");
 
   const widthUs = Number(manual.width_us || derivedWidthUs(manual.freq_hz, manual.duty_pct));
-  if (document.activeElement !== els.pulseFreq) els.pulseFreq.value = String(Number(manual.freq_hz || 10));
+  if (document.activeElement !== els.pulseFreq) els.pulseFreq.value = Number(manual.freq_hz || 10).toFixed(2);
   if (document.activeElement !== els.pulseDuty) els.pulseDuty.value = String(Number(manual.duty_pct || 50));
   updatePulseWidth(widthUs);
 
   const rows = [
     ["D9", d9High ? "HIGH" : "LOW"],
     ["DIRECTION", direction],
-    ["FREQ", String(Number(manual.freq_hz || 0)) + " Hz"],
+    ["FREQ", Number(manual.freq_hz || 0).toFixed(2) + " Hz"],
     ["DUTY", String(Number(manual.duty_pct || 0)) + "%"],
     ["WIDTH", widthText(widthUs)],
   ];
@@ -133,7 +394,7 @@ function setLabels(labels) {
 }
 
 function updateManualDisabled(connected) {
-  const ids = ["sampleOnce", "pulseAOn", "pulseBOn", "pulseOff", "applyPulseSettings"];
+  const ids = ["sampleOnce", "pulseAOn", "pulseBOn", "pulseOff", "applyPulseSettings", "applySampling", "applyAutoConfig"];
   for (const id of ids) {
     const button = document.getElementById(id);
     if (button) button.disabled = !connected;
@@ -155,22 +416,18 @@ function formatSampleAverage(value) {
 
 function renderMSample(sample) {
   if (!sample || !sample.raw || !sample.mv) return;
-  els.msampleInfo.textContent = "capture " + (sample.capture_id || 0) + " - 10 readings";
+  const count = Number(sample.count) || 5;
+  els.msampleInfo.textContent = "capture " + (sample.capture_id || 0) + " - " + (count * 2) + " readings";
 
-  const highReadings = sample.raw_high || sample.raw.slice(0, 5);
-  const lowReadings = sample.raw_low || sample.raw.slice(5, 10);
-  const highMillivolts = sample.mv_high || sample.mv.slice(0, 5);
-  const lowMillivolts = sample.mv_low || sample.mv.slice(5, 10);
-  const highRawAverage = averageValues(highReadings);
-  const lowRawAverage = averageValues(lowReadings);
-  const highMvAverage = averageValues(highMillivolts);
-  const lowMvAverage = averageValues(lowMillivolts);
-
+  const highReadings = sample.raw_high || sample.raw.slice(0, count);
+  const lowReadings = sample.raw_low || sample.raw.slice(count, count * 2);
+  const highMillivolts = sample.mv_high || sample.mv.slice(0, count);
+  const lowMillivolts = sample.mv_low || sample.mv.slice(count, count * 2);
   const averages = [
-    ["D9 HIGH average raw", formatSampleAverage(highRawAverage)],
-    ["D9 HIGH average mV", formatSampleAverage(highMvAverage)],
-    ["D9 LOW average raw", formatSampleAverage(lowRawAverage)],
-    ["D9 LOW average mV", formatSampleAverage(lowMvAverage)],
+    ["D9 HIGH average raw", formatSampleAverage(averageValues(highReadings))],
+    ["D9 HIGH average mV", formatSampleAverage(averageValues(highMillivolts))],
+    ["D9 LOW average raw", formatSampleAverage(averageValues(lowReadings))],
+    ["D9 LOW average mV", formatSampleAverage(averageValues(lowMillivolts))],
   ];
   els.msampleAverage.innerHTML = "";
   for (const [label, value] of averages) {
@@ -185,9 +442,11 @@ function renderMSample(sample) {
   }
 
   els.msampleBody.innerHTML = "";
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < count * 2; i++) {
+    const high = i < count;
+    const values = [high ? "D9 HIGH" : "D9 LOW", String(high ? i + 1 : i - count + 1),
+      String(sample.raw[i] || 0), String(sample.mv[i] || 0)];
     const row = document.createElement("tr");
-    const values = [i < 5 ? "D9 HIGH" : "D9 LOW", String(i < 5 ? i + 1 : i - 4), String(sample.raw[i] || 0), String(sample.mv[i] || 0)];
     for (const value of values) {
       const cell = document.createElement("td");
       cell.textContent = value;
@@ -224,13 +483,65 @@ async function saveLabels() {
   setLabels({ pulse_a: els.labelA.value.trim() || "A", pulse_b: els.labelB.value.trim() || "B" });
 }
 
+function clearRecordedData() {
+  readingHistory = [];
+  analysisHistory = [];
+  latestBest = null;
+  latestMax = null;
+  analysisHoverIndex = null;
+  controlHistory = [];
+  scanDataset = emptyScanDataset();
+  scanStartMs = null;
+  scanRunning = false;
+  scanTopMs = null;
+  els.eventsBody.innerHTML = "";
+  els.diff.textContent = formatV(0);
+  els.max.textContent = formatV(0);
+  els.best.textContent = formatV(0);
+  els.on.textContent = formatV(0);
+  els.off.textContent = formatV(0);
+  els.capture.textContent = "0";
+  els.captureState.textContent = "capture 0";
+  els.pos.textContent = formatPos(0);
+  els.events.textContent = "0";
+  els.msampleInfo.textContent = "no sample yet";
+  els.msampleAverage.textContent = "no sample yet";
+  els.msampleBody.innerHTML = "";
+  els.lastNote.textContent = "";
+  els.lastResponse.textContent = "";
+  if (fftTimer) {
+    clearTimeout(fftTimer);
+    fftTimer = null;
+  }
+  fftPayload = null;
+  drawReadings();
+  drawAnalysis();
+  drawVoltage();
+  drawControl();
+  drawFft({ frequencies: [], magnitudes: [], message: "no data" });
+  renderScan();
+}
+
+async function resetData() {
+  if (!window.confirm("Clear all recorded data and start a fresh sampling period?")) return;
+  try {
+    const data = await api("/api/reset", { method: "POST" });
+    clearRecordedData();
+    lastSeq = Number(data.state && data.state.events_seen ? data.state.events_seen : 0);
+    applyState(data.state);
+  } catch (error) {
+    els.lastResponse.textContent = error.message;
+    console.error(error);
+  }
+}
+
 async function applyPulseSettings() {
-  const freq = Math.max(1, Math.min(5000, Number(els.pulseFreq.value) || 10));
+  const freq = Math.max(1, Math.min(60, Number(els.pulseFreq.value) || 10));
   const duty = Math.max(10, Math.min(90, Number(els.pulseDuty.value) || 50));
-  els.pulseFreq.value = String(freq);
+  els.pulseFreq.value = freq.toFixed(2);
   els.pulseDuty.value = String(duty);
   updatePulseWidth(derivedWidthUs(freq, duty));
-  await sendCommand("FREQ " + freq);
+  await sendCommand("FREQ " + freq.toFixed(2));
   await sendCommand("DUTY " + duty);
 }
 
@@ -312,6 +623,9 @@ function applyState(state) {
   updateConnection(state);
   els.mode.textContent = state.mode || "SAMPLE";
   els.status.textContent = state.status || "IDLE";
+  if (state.scan) scanRunning = Boolean(state.scan.active);
+  if (state.scan_top_ms !== undefined && state.scan_top_ms !== null) scanTopMs = Number(state.scan_top_ms);
+  updateScanControls();
   els.diff.textContent = formatV(state.diff_mv);
   els.max.textContent = formatV(state.max_mv);
   els.best.textContent = formatV(state.best_mv);
@@ -323,6 +637,8 @@ function applyState(state) {
   els.events.textContent = String(state.events_seen || 0);
   setManualFields(state.manual);
   setLabels(state.labels);
+  applySamplingFields(state.last_sampling);
+  applyAutoConfigFields(state.last_acfg);
   renderMSample(state.last_msample);
   els.lastNote.textContent = state.last_note ? "Last note: " + state.last_note : "";
   if (state.last_response) {
@@ -355,12 +671,24 @@ function appendEventRow(event) {
 
 function handleEvent(event, initial) {
   if (!event) return;
-  if (!initial && event.seq <= lastSeq) return;
-  lastSeq = Math.max(lastSeq, Number(event.seq || 0));
+  const isReset = event.type === "RESET";
+  if (!initial && !isReset && event.seq <= lastSeq) return;
+  if (isReset) {
+    if (!initial) clearRecordedData();
+    lastSeq = Number(event.seq || 0);
+  } else {
+    lastSeq = Math.max(lastSeq, Number(event.seq || 0));
+  }
   appendEventRow(event);
 
   const fields = event.fields || {};
-  if (event.type === "MODE") {
+  const analysisEvent = event.type === "READING" || event.type === "BEST" || event.type === "MAX" ||
+    event.type === "PULSE" || event.type === "SEEKDIR" || event.type === "DONE";
+  if (!initial && analysisEvent) addAnalysisEvent(event);
+
+  if (isReset) {
+    els.lastResponse.textContent = "RESET";
+  } else if (event.type === "MODE") {
     els.mode.textContent = fields.mode || els.mode.textContent;
   } else if (event.type === "STATUS") {
     els.mode.textContent = fields.mode || els.mode.textContent;
@@ -371,7 +699,8 @@ function handleEvent(event, initial) {
     els.max.textContent = formatV(fields.max_mv);
   } else if (event.type === "READING") {
     readingHistory.push({
-      ts: event.ts,
+      ms: Number(fields.ms) || 0,
+      epoch: Number(event.epoch) || 0,
       on_mv: fields.on_mv,
       off_mv: fields.off_mv,
       diff_mv: fields.diff_mv,
@@ -383,9 +712,6 @@ function handleEvent(event, initial) {
     els.capture.textContent = String(fields.capture_id || 0);
     els.captureState.textContent = "capture " + String(fields.capture_id || 0);
     drawReadings();
-  } else if (event.type === "RAW") {
-    latestRaw = fields;
-    drawRaw();
   } else if (event.type === "MANUAL") {
     setManualFields(fields);
   } else if (event.type === "MSAMPLE") {
@@ -401,9 +727,75 @@ function handleEvent(event, initial) {
     els.pos.textContent = formatPos(fields.pos_us);
   } else if (event.type === "MAX") {
     els.max.textContent = formatV(fields.max_mv);
+  } else if (event.type === "SAMPLING") {
+    applySamplingFields(fields);
+  } else if (event.type === "ACFG") {
+    applyAutoConfigFields(fields);
+  } else if (event.type === "SCAN_TOP") {
+    scanTopMs = scanNumber(fields.ms, 0);
+    scanDataset.top_mark_ms = scanTopMs;
+    if (!initial) renderScan();
+  } else if (event.type === "SCAN_START") {
+    const startMs = scanNumber(fields.ms, 0);
+    scanStartMs = startMs;
+    scanRunning = true;
+    scanDataset = {
+      scan_id: scanNumber(fields.scan_id, 0),
+      axis: "vertical",
+      pulse_width_us: scanNumber(fields.pulse_us, 0),
+      top_mark_ms: scanTopMs,
+      started_ms: startMs,
+      ended_ms: null,
+      duration_ms: 0,
+      sample_count: 0,
+      samples: [],
+    };
+    if (!initial) renderScan();
+  } else if (event.type === "SCAN_SAMPLE") {
+    const sampleId = scanNumber(fields.scan_id, 0);
+    const sampleMs = scanNumber(fields.ms, 0);
+    if (!scanDataset.scan_id || scanDataset.scan_id !== sampleId) {
+      scanStartMs = sampleMs;
+      scanRunning = true;
+      scanDataset = {
+        scan_id: sampleId,
+        axis: "vertical",
+        pulse_width_us: scanNumber(fields.pulse_us, 0),
+        top_mark_ms: scanTopMs,
+        started_ms: sampleMs,
+        ended_ms: null,
+        duration_ms: 0,
+        sample_count: 0,
+        samples: [],
+      };
+    }
+    scanDataset.samples.push({
+      time_ms: Math.max(0, sampleMs - scanStartMs),
+      cycle_index: scanNumber(fields.cycle_index, 0),
+      phase: fields.phase || "UNKNOWN",
+      pulse_direction: scanNumber(fields.dir, 0),
+      pulse_us: scanNumber(fields.pulse_us, 0),
+      capture_id: scanNumber(fields.capture_id, 0),
+      on_mv: scanNumber(fields.on_mv, 0),
+      off_mv: scanNumber(fields.off_mv, 0),
+      diff_mv: scanNumber(fields.diff_mv, 0),
+    });
+    scanDataset.sample_count = scanDataset.samples.length;
+    scanDataset.duration_ms = Math.max(0, sampleMs - scanStartMs);
+    scanRunning = true;
+    if (!initial) renderScan();
+  } else if (event.type === "SCAN_END") {
+    scanDataset.ended_ms = scanNumber(fields.ms, 0);
+    scanDataset.duration_ms = scanNumber(fields.elapsed_ms, Math.max(0, scanDataset.ended_ms - scanNumber(scanDataset.started_ms, scanDataset.ended_ms)));
+    scanDataset.sample_count = scanNumber(fields.sample_count, scanDataset.samples.length);
+    scanDataset.reason = fields.reason;
+    scanRunning = false;
+    if (!initial) renderScan();
   } else if (event.type === "ACK" || event.type === "ERR") {
     els.lastResponse.textContent = event.type + " " + fields.cmd;
   }
+
+  if (!initial && analysisEvent) refreshAnalysis();
 }
 
 function prepareCanvas(canvas) {
@@ -423,15 +815,280 @@ function prepareCanvas(canvas) {
   return { ctx, width, height };
 }
 
-function drawLegend(ctx, entries) {
-  let x = 10;
+function drawLegend(ctx, entries, startX, startY) {
+  let x = Number.isFinite(startX) ? startX : 10;
+  const y = Number.isFinite(startY) ? startY : 10;
   for (const entry of entries) {
     ctx.fillStyle = entry.color;
-    ctx.fillRect(x, 10, 10, 10);
+    ctx.fillRect(x, y, 10, 10);
     ctx.fillStyle = "#8b949e";
-    ctx.fillText(entry.label, x + 14, 19);
-    x += 90;
+    ctx.fillText(entry.label, x + 14, y + 9);
+    x += 32 + ctx.measureText(entry.label).width;
   }
+}
+
+function formatMv(value) {
+  return Math.round(Number(value) || 0) + " mV";
+}
+
+function formatSeconds(seconds) {
+  return (Number(seconds) || 0).toFixed(1) + " s";
+}
+
+function formatTimeTick(seconds) {
+  if (!Number.isFinite(seconds)) return "0";
+  if (seconds >= 60) {
+    const minutes = Math.floor(seconds / 60);
+    const remainder = Math.round(seconds % 60);
+    return minutes + ":" + String(remainder).padStart(2, "0");
+  }
+  return seconds < 10 ? seconds.toFixed(1) : String(Math.round(seconds));
+}
+
+function formatFrequencyTick(hz) {
+  if (!Number.isFinite(hz)) return "0";
+  if (hz >= 1000) return (hz / 1000).toFixed(1) + "k";
+  if (hz >= 100) return String(Math.round(hz));
+  if (hz >= 10) return hz.toFixed(0);
+  return hz.toFixed(2);
+}
+
+function plotArea(width, height) {
+  const left = 62;
+  const right = 18;
+  const top = 20;
+  const bottom = 34;
+  return {
+    left,
+    top,
+    right: Math.max(left + 1, width - right),
+    bottom: Math.max(top + 1, height - bottom),
+    width: Math.max(1, width - left - right),
+    height: Math.max(1, height - top - bottom),
+  };
+}
+
+function niceStep(span, target) {
+  const raw = Math.max(1e-9, span / Math.max(1, target));
+  const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+  const normalized = raw / magnitude;
+  let step = 10;
+  if (normalized <= 1) step = 1;
+  else if (normalized <= 2) step = 2;
+  else if (normalized <= 5) step = 5;
+  return step * magnitude;
+}
+
+function axisTicks(min, max, target) {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    min = 0;
+    max = 1;
+  }
+  if (max <= min) {
+    const padding = Math.max(1, Math.abs(min) * 0.1);
+    min -= padding;
+    max += padding;
+  }
+  const step = niceStep(max - min, target || 5);
+  const start = Math.floor(min / step) * step;
+  const end = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let value = start; value <= end + step * 0.5; value += step) {
+    ticks.push(Number(value.toFixed(10)));
+  }
+  return ticks;
+}
+
+function timeValues(points) {
+  const first = points[0] || {};
+  const baseMs = Number(first.ms) || 0;
+  const baseEpoch = Number(first.epoch) || 0;
+  return points.map((point) => {
+    const ms = Number(point.ms);
+    if (Number.isFinite(ms) && ms > 0) return Math.max(0, (ms - baseMs) / 1000);
+    const epoch = Number(point.epoch) || 0;
+    return Math.max(0, epoch - baseEpoch);
+  });
+}
+
+function chartIndices(points, limit) {
+  if (points.length <= limit) return points.map((_, index) => index);
+  const step = Math.ceil(points.length / limit);
+  const indices = new Set([0, points.length - 1]);
+  for (let index = 0; index < points.length; index += step) indices.add(index);
+  let minIndex = 0;
+  let maxIndex = 0;
+  let minValue = Infinity;
+  let maxValue = -Infinity;
+  for (let index = 0; index < points.length; index++) {
+    const value = Number(points[index].diff_mv);
+    if (!Number.isFinite(value)) continue;
+    if (value < minValue) {
+      minValue = value;
+      minIndex = index;
+    }
+    if (value > maxValue) {
+      maxValue = value;
+      maxIndex = index;
+    }
+  }
+  indices.add(minIndex);
+  indices.add(maxIndex);
+  return Array.from(indices).sort((left, right) => left - right);
+}
+
+function valuePoints(points, times, key, indices) {
+  const output = [];
+  for (const index of indices) {
+    const value = Number(points[index][key]);
+    if (Number.isFinite(value)) output.push({ time: times[index], value });
+  }
+  return output;
+}
+
+function runningMaxPoints(points, times, indices) {
+  const selected = new Set(indices);
+  const output = [];
+  let maximum = -Infinity;
+  for (let index = 0; index < points.length; index++) {
+    const value = Number(points[index].diff_mv);
+    if (Number.isFinite(value)) maximum = Math.max(maximum, value);
+    if (selected.has(index) && Number.isFinite(maximum)) {
+      output.push({ time: times[index], value: maximum });
+    }
+  }
+  return output;
+}
+
+function drawFrame(ctx, width, height, times, minValue, maxValue, xLabel, yLabel, xFormatter) {
+  const plot = plotArea(width, height);
+  const yTicks = axisTicks(minValue, maxValue, 5);
+  const yMin = yTicks[0];
+  const yMax = yTicks[yTicks.length - 1];
+  const maxTime = Math.max(1, times.length ? times[times.length - 1] : 1);
+  const xTicks = axisTicks(0, maxTime, 5).filter((value) => value >= 0);
+  const xMax = xTicks[xTicks.length - 1] || 1;
+  const formatX = xFormatter || formatTimeTick;
+  const xOf = (seconds) => plot.left + (Math.max(0, Math.min(seconds, xMax)) / xMax) * plot.width;
+  const yOf = (value) => plot.bottom - ((Number(value) - yMin) / Math.max(1e-9, yMax - yMin)) * plot.height;
+
+  ctx.save();
+  ctx.font = "11px monospace";
+  ctx.lineWidth = 1;
+  for (const value of yTicks) {
+    const y = yOf(value);
+    ctx.strokeStyle = "#1f2937";
+    ctx.beginPath();
+    ctx.moveTo(plot.left, y);
+    ctx.lineTo(plot.right, y);
+    ctx.stroke();
+    ctx.fillStyle = "#7d8ca3";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(Math.round(value)), plot.left - 8, y);
+  }
+  for (const seconds of xTicks) {
+    const x = xOf(seconds);
+    ctx.strokeStyle = "#1f2937";
+    ctx.beginPath();
+    ctx.moveTo(x, plot.top);
+    ctx.lineTo(x, plot.bottom);
+    ctx.stroke();
+    ctx.fillStyle = "#7d8ca3";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillText(formatX(seconds), x, plot.bottom + 8);
+  }
+  ctx.strokeStyle = "#34415a";
+  ctx.beginPath();
+  ctx.moveTo(plot.left, plot.top);
+  ctx.lineTo(plot.left, plot.bottom);
+  ctx.lineTo(plot.right, plot.bottom);
+  ctx.stroke();
+  ctx.fillStyle = "#7d8ca3";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(yLabel, 8, 13);
+  ctx.textAlign = "right";
+  ctx.fillText(xLabel, plot.right, height - 4);
+  ctx.restore();
+
+  return { plot, xOf, yOf, xTicks, yTicks, xMax, yMin, yMax };
+}
+
+function drawValueSeries(ctx, points, xOf, yOf, color, lineWidth, dashed) {
+  if (!points.length) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth || 2;
+  ctx.setLineDash(dashed ? [6, 4] : []);
+  ctx.beginPath();
+  for (let index = 0; index < points.length; index++) {
+    const x = xOf(points[index].time);
+    const y = yOf(points[index].value);
+    if (index === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function fillSeries(ctx, points, frame, color) {
+  if (!points.length) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(frame.xOf(points[0].time), frame.yOf(points[0].value));
+  for (let index = 1; index < points.length; index++) {
+    ctx.lineTo(frame.xOf(points[index].time), frame.yOf(points[index].value));
+  }
+  ctx.lineTo(frame.xOf(points[points.length - 1].time), frame.plot.bottom);
+  ctx.lineTo(frame.xOf(points[0].time), frame.plot.bottom);
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawLabel(ctx, text, x, y, color, width, height, align) {
+  ctx.save();
+  ctx.font = "11px monospace";
+  const textWidth = ctx.measureText(text).width + 10;
+  let left = align === "right" ? x - textWidth : x;
+  left = Math.max(4, Math.min(left, width - textWidth - 4));
+  const top = Math.max(4, Math.min(y - 16, height - 22));
+  ctx.fillStyle = "rgba(13,17,23,0.94)";
+  ctx.fillRect(left, top, textWidth, 18);
+  ctx.strokeStyle = color;
+  ctx.strokeRect(left + 0.5, top + 0.5, textWidth - 1, 17);
+  ctx.fillStyle = color;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, left + 5, top + 9);
+  ctx.restore();
+}
+
+function drawCursor(ctx, frame, width, height, time, value, color, text, align) {
+  const x = frame.xOf(time);
+  const y = frame.yOf(value);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(x, frame.plot.top);
+  ctx.lineTo(x, frame.plot.bottom);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(frame.plot.left, y);
+  ctx.lineTo(frame.plot.right, y);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.arc(x, y, 3, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+  drawLabel(ctx, text, align === "right" ? frame.plot.right - 4 : frame.plot.left + 4, y - 4, color, width, height, align);
 }
 
 function drawReadings() {
@@ -444,90 +1101,475 @@ function drawReadings() {
     return;
   }
 
+  const points = readingHistory;
+  const times = timeValues(points);
+  let min = Infinity;
+  let max = -Infinity;
+  for (const point of points) {
+    for (const key of ["on_mv", "off_mv", "diff_mv"]) {
+      const value = Number(point[key]);
+      if (!Number.isFinite(value)) continue;
+      min = Math.min(min, value);
+      max = Math.max(max, value);
+    }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    min = 0;
+    max = 1;
+  }
+  const padding = Math.max(1, (max - min) * 0.08);
+  const frame = drawFrame(ctx, width, height, times, min - padding, max + padding, "time (s)", "mV");
+  const indices = chartIndices(points, 2000);
   const series = [
     { key: "on_mv", label: "ON", color: "#56d364" },
     { key: "off_mv", label: "OFF", color: "#58a6ff" },
     { key: "diff_mv", label: "DIFF", color: "#f2cc60" },
   ];
+  for (const item of series) {
+    drawValueSeries(ctx, valuePoints(points, times, item.key, indices), frame.xOf, frame.yOf, item.color, 2, false);
+  }
+  drawLegend(ctx, series, frame.plot.left + 8, 10);
+}
 
-  let min = 0;
-  let max = 1;
-  for (const point of readingHistory) {
-    for (const item of series) {
-      const value = Number(point[item.key] || 0);
+function drawAnalysis(showStats) {
+  const { ctx, width, height } = prepareCanvas(els.analysisChart);
+  ctx.fillStyle = "#8b949e";
+  ctx.font = "12px monospace";
+
+  if (!analysisHistory.length) {
+    ctx.fillText("Waiting for READING events", 12, 30);
+    if (showStats !== false) renderAnalysisStats();
+    return;
+  }
+
+  const points = analysisHistory;
+  const times = timeValues(points);
+  let min = Infinity;
+  let max = -Infinity;
+  let minIndex = 0;
+  let maxIndex = 0;
+  for (let index = 0; index < points.length; index++) {
+    const value = Number(points[index].diff_mv);
+    if (!Number.isFinite(value)) continue;
+    if (value < min) {
+      min = value;
+      minIndex = index;
+    }
+    if (value > max) {
+      max = value;
+      maxIndex = index;
+    }
+  }
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    min = 0;
+    max = 1;
+  }
+  const padding = Math.max(1, (max - min) * 0.08);
+  const frame = drawFrame(ctx, width, height, times, min - padding, max + padding, "time (s)", "mV");
+  const indices = chartIndices(points, 2000);
+  const diffPoints = valuePoints(points, times, "diff_mv", indices);
+  fillSeries(ctx, diffPoints, frame, "rgba(242,204,96,0.08)");
+  drawValueSeries(ctx, diffPoints, frame.xOf, frame.yOf, "#f2cc60", 2, false);
+  drawValueSeries(ctx, runningMaxPoints(points, times, indices), frame.xOf, frame.yOf, "#56d364", 2, true);
+  drawLegend(ctx, [
+    { label: "DIFF", color: "#f2cc60" },
+    { label: "RUNNING MAX", color: "#56d364" },
+  ], frame.plot.left + 8, 10);
+
+  drawCursor(ctx, frame, width, height, times[minIndex], Number(points[minIndex].diff_mv), "#f85149",
+    "MIN " + formatMv(points[minIndex].diff_mv) + " @ " + formatSeconds(times[minIndex]), "left");
+  drawCursor(ctx, frame, width, height, times[maxIndex], Number(points[maxIndex].diff_mv), "#56d364",
+    "MAX " + formatMv(points[maxIndex].diff_mv) + " @ " + formatSeconds(times[maxIndex]), "right");
+
+  const lastIndex = points.length - 1;
+  const nowTime = times[lastIndex];
+  const nowValue = Number(points[lastIndex].diff_mv) || 0;
+  ctx.save();
+  ctx.strokeStyle = "#f2cc60";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 4]);
+  ctx.beginPath();
+  ctx.moveTo(frame.xOf(nowTime), frame.plot.top);
+  ctx.lineTo(frame.xOf(nowTime), frame.plot.bottom);
+  ctx.stroke();
+  ctx.restore();
+  drawLabel(ctx, "NOW " + formatMv(nowValue) + " @ " + formatSeconds(nowTime),
+    frame.xOf(nowTime) + 6, frame.plot.top + 8, "#f2cc60", width, height, "left");
+
+  if (analysisHoverIndex !== null && points[analysisHoverIndex]) {
+    const index = Math.max(0, Math.min(analysisHoverIndex, points.length - 1));
+    const hover = points[index];
+    const x = frame.xOf(times[index]);
+    const y = frame.yOf(Number(hover.diff_mv) || 0);
+    ctx.save();
+    ctx.strokeStyle = "#58a6ff";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, frame.plot.top);
+    ctx.lineTo(x, frame.plot.bottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#58a6ff";
+    ctx.beginPath();
+    ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    drawLabel(ctx, formatSeconds(times[index]) + "  ON " + formatMv(hover.on_mv) + "  OFF " + formatMv(hover.off_mv) + "  DIFF " + formatMv(hover.diff_mv),
+      x + 8, frame.plot.top + 24, "#58a6ff", width, height, "left");
+  }
+
+  if (showStats !== false) renderAnalysisStats();
+}
+
+function drawVoltage() {
+  const { ctx, width, height } = prepareCanvas(els.voltageChart);
+  ctx.fillStyle = "#8b949e";
+  ctx.font = "12px monospace";
+
+  if (!analysisHistory.length) {
+    ctx.fillText("Waiting for READING events", 12, 30);
+    return;
+  }
+
+  const points = analysisHistory;
+  const times = timeValues(points);
+  let min = Infinity;
+  let max = -Infinity;
+  for (const point of points) {
+    for (const key of ["on_mv", "off_mv"]) {
+      const value = Number(point[key]);
+      if (!Number.isFinite(value)) continue;
       min = Math.min(min, value);
       max = Math.max(max, value);
     }
   }
-  if (max === min) max = min + 1;
-
-  const top = 34;
-  const bottom = height - 18;
-  const y = (value) => bottom - ((value - min) / (max - min)) * (bottom - top);
-  const x = (index) => 10 + (index / Math.max(1, readingHistory.length - 1)) * (width - 20);
-
-  ctx.strokeStyle = "#263042";
-  ctx.beginPath();
-  ctx.moveTo(10, bottom);
-  ctx.lineTo(width - 10, bottom);
-  ctx.stroke();
-
-  for (const item of series) {
-    ctx.strokeStyle = item.color;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    readingHistory.forEach((point, index) => {
-      const px = x(index);
-      const py = y(Number(point[item.key] || 0));
-      if (index === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    });
-    ctx.stroke();
+  if (!Number.isFinite(min) || !Number.isFinite(max)) {
+    min = 0;
+    max = 1;
   }
-
-  ctx.lineWidth = 1;
-  drawLegend(ctx, series);
-  ctx.fillStyle = "#7d8ca3";
-  ctx.fillText(formatV(min), 10, height - 4);
-  ctx.fillText(formatV(max), width - 80, height - 4);
+  const padding = Math.max(1, (max - min) * 0.08);
+  const frame = drawFrame(ctx, width, height, times, min - padding, max + padding, "time (s)", "mV");
+  const indices = chartIndices(points, 2000);
+  const series = [
+    { key: "on_mv", label: "ON", color: "#56d364" },
+    { key: "off_mv", label: "OFF", color: "#58a6ff" },
+  ];
+  for (const item of series) {
+    drawValueSeries(ctx, valuePoints(points, times, item.key, indices), frame.xOf, frame.yOf, item.color, 2, false);
+  }
+  drawLegend(ctx, series, frame.plot.left + 8, 10);
 }
 
-function drawRaw() {
-  const { ctx, width, height } = prepareCanvas(els.rawChart);
-  ctx.fillStyle = "#8b949e";
-  ctx.font = "12px monospace";
+function samplingConfig() {
+  const R = Number(els.rcR.value) || 1000000;
+  const C = Number(els.rcC.value) || 1e-8;
+  const X = Number(els.rcX.value) || 1;
+  const Fdem = Number(els.fdemHz.value) || 10;
+  const N = Math.max(1, Number(els.rcNsamp.value) || 16);
+  const fset = R > 0 && C > 0 && X > 0 ? 1 / (R * C * X) : 0;
+  const settleUs = fset > 0 ? 1000000 / fset : 0;
+  const halfUs = Fdem > 0 ? 1000000 / (2 * Fdem) : 0;
+  const sampleUs = fset > 2 * Fdem ? (fset - 2 * Fdem) / (N * Fdem * fset) * 1000000 : 0;
+  const valid = fset > 2 * Fdem && settleUs < halfUs;
+  return { R, C, X, Fdem, N, fset, settleUs, halfUs, sampleUs, valid };
+}
 
-  if (!latestRaw || !latestRaw.values.length) {
-    ctx.fillText("Waiting for RAW event", 12, 30);
+function updateSamplingInfo() {
+  if (!els.samplingInfo) return;
+  const cfg = samplingConfig();
+  const text = "F_set " + cfg.fset.toFixed(2) + " Hz | settle " + widthText(cfg.settleUs) +
+    " | sample " + (cfg.sampleUs > 0 ? widthText(cfg.sampleUs) : "none") +
+    " | window " + widthText(cfg.halfUs);
+  els.samplingInfo.textContent = cfg.valid ? text : "INSUFFICIENT TIME: " + text;
+  els.samplingInfo.className = cfg.valid ? "muted" : "warning";
+}
+
+function applySamplingFields(fields) {
+  if (!fields) return;
+  if (document.activeElement !== els.rcR) els.rcR.value = String(fields.r_ohms);
+  if (document.activeElement !== els.rcC) els.rcC.value = String(fields.c_farads);
+  if (document.activeElement !== els.rcX) els.rcX.value = String(fields.settle_x);
+  if (document.activeElement !== els.fdemHz) els.fdemHz.value = String(fields.fdem_hz);
+  if (document.activeElement !== els.rcNsamp) els.rcNsamp.value = String(fields.nsamp);
+  updateSamplingInfo();
+}
+
+async function applySamplingSettings() {
+  const cfg = samplingConfig();
+  if (!cfg.valid) {
+    els.lastResponse.textContent = "ERR SAMPLE";
+    return;
+  }
+  await sendCommand("SCFG " + cfg.R + " " + cfg.C + " " + cfg.X + " " + cfg.Fdem + " " + cfg.N);
+}
+
+function applyAutoConfigFields(fields) {
+  if (!fields) return;
+  if (document.activeElement !== els.manualCount) els.manualCount.value = String(fields.manual_count);
+  if (document.activeElement !== els.seekRuns) els.seekRuns.value = String(fields.seek_runs);
+  if (document.activeElement !== els.seekWidthUs) els.seekWidthUs.value = String(fields.seek_us);
+}
+
+async function applyAutoConfigSettings() {
+  const manual = Math.max(1, Math.min(10, Number(els.manualCount.value) || 5));
+  const runs = Math.max(1, Math.min(5, Number(els.seekRuns.value) || 3));
+  const width = Math.max(100, Math.min(50000, Number(els.seekWidthUs.value) || 50000));
+  els.manualCount.value = String(manual);
+  els.seekRuns.value = String(runs);
+  els.seekWidthUs.value = String(width);
+  await sendCommand("ACFG " + manual + " " + runs + " " + width);
+}
+
+function drawControl() {
+  if (!els.controlChart) return;
+  const { ctx, width, height } = prepareCanvas(els.controlChart);
+  const pulses = controlHistory.filter((point) => point.type === "PULSE");
+  if (!pulses.length) {
+    drawFrame(ctx, width, height, [], -50000, 50000, "time (s)", "pulse us");
+    if (els.controlInfo) els.controlInfo.textContent = "no pulses yet";
     return;
   }
 
-  const values = latestRaw.values;
-  const phases = latestRaw.phases || [];
-  const baseline = height - 20;
-  const top = 28;
-  const slot = (width - 20) / values.length;
-  const barWidth = Math.max(1, slot - 2);
+  const times = controlHistory.map((point) => (Number(point.ms) || 0) / 1000);
+  const base = Math.min(...times);
+  const relative = times.map((value) => value - base);
+  const maxUs = Math.max(50000, ...pulses.map((point) => Math.abs(Number(point.us) || 0)));
+  const frame = drawFrame(ctx, width, height, relative, -maxUs * 1.1, maxUs * 1.1, "time (s)", "pulse us");
+  const zero = frame.yOf(0);
 
-  for (let index = 0; index < values.length; index++) {
-    const value = Number(values[index] || 0);
-    const barHeight = (Math.min(value, 1023) / 1023) * (baseline - top);
-    ctx.fillStyle = phases[index] ? "#56d364" : "#58a6ff";
-    ctx.fillRect(10 + index * slot, baseline - barHeight, barWidth, barHeight);
-  }
-
-  ctx.strokeStyle = "#263042";
+  ctx.save();
+  ctx.strokeStyle = "#34415a";
   ctx.beginPath();
-  ctx.moveTo(10, baseline);
-  ctx.lineTo(width - 10, baseline);
+  ctx.moveTo(frame.plot.left, zero);
+  ctx.lineTo(frame.plot.right, zero);
   ctx.stroke();
 
-  drawLegend(ctx, [
-    { label: "NPN ON", color: "#56d364" },
-    { label: "NPN OFF", color: "#58a6ff" },
-  ]);
-  ctx.fillStyle = "#7d8ca3";
-  ctx.fillText("Capture " + latestRaw.capture_id + "  samples " + latestRaw.count, 10, height - 5);
+  for (const point of controlHistory) {
+    const x = frame.xOf((Number(point.ms) || 0) / 1000 - base);
+    if (point.type === "PULSE") {
+      const signed = (Number(point.dir) || 0) * (Number(point.us) || 0);
+      const y = frame.yOf(signed);
+      ctx.fillStyle = signed >= 0 ? "#56d364" : "#f85149";
+      ctx.fillRect(x - 2, Math.min(y, zero), 4, Math.max(1, Math.abs(y - zero)));
+    } else if (point.type === "SEEKDIR") {
+      ctx.strokeStyle = "#58a6ff";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x, frame.plot.top);
+      ctx.lineTo(x, frame.plot.bottom);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      drawLabel(ctx, "SEEK", x + 2, frame.plot.top + 8, "#58a6ff", width, height, "left");
+    }
+  }
+
+  const readings = analysisHistory.filter((point) => Number.isFinite(Number(point.diff_mv)));
+  if (readings.length > 1) {
+    const values = readings.map((point) => Number(point.diff_mv));
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const span = Math.max(1, high - low);
+    ctx.strokeStyle = "#f2cc60";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    readings.forEach((point, index) => {
+      const x = frame.xOf((Number(point.ms) || 0) / 1000 - base);
+      const y = frame.plot.bottom - ((Number(point.diff_mv) - low) / span) * frame.plot.height;
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const last = pulses[pulses.length - 1];
+  if (els.controlInfo) {
+    els.controlInfo.textContent = "last " + (Number(last.dir) > 0 ? "+" : "-") + widthText(last.us) +
+      " | " + (last.stage_name || "STAGE " + last.stage) + " | yellow: differential mV (right axis)";
+  }
+}
+
+function drawFft(data) {
+  fftPayload = data;
+  const { ctx, width, height } = prepareCanvas(els.fftChart);
+  ctx.fillStyle = "#8b949e";
+  ctx.font = "12px monospace";
+
+  const frequencies = data && Array.isArray(data.frequencies) ? data.frequencies : [];
+  const magnitudes = data && Array.isArray(data.magnitudes) ? data.magnitudes : [];
+  if (!frequencies.length || frequencies.length !== magnitudes.length) {
+    const message = data && data.message ? data.message : "Waiting for FFT data";
+    ctx.fillText(message, 12, 30);
+    if (els.fftInfo) els.fftInfo.textContent = message;
+    return;
+  }
+
+  const points = frequencies.map((frequency, index) => ({
+    time: Number(frequency) || 0,
+    value: Number(magnitudes[index]) || 0,
+  }));
+  let maximum = 0;
+  for (const point of points) maximum = Math.max(maximum, point.value);
+  if (maximum <= 0) maximum = 1;
+
+  const frame = drawFrame(ctx, width, height, frequencies, 0, maximum * 1.1, "Hz", "mV", formatFrequencyTick);
+  fillSeries(ctx, points, frame, "rgba(210,168,255,0.08)");
+  drawValueSeries(ctx, points, frame.xOf, frame.yOf, "#d2a8ff", 2, false);
+  drawLegend(ctx, [{ label: "FFT", color: "#d2a8ff" }], frame.plot.left + 8, 10);
+
+  let peakIndex = 0;
+  for (let index = 1; index < points.length; index++) {
+    if (points[index].value > points[peakIndex].value) peakIndex = index;
+  }
+  drawCursor(ctx, frame, width, height, points[peakIndex].time, points[peakIndex].value, "#f2cc60",
+    "PEAK " + formatFrequencyTick(points[peakIndex].time) + " Hz / " + formatMv(points[peakIndex].value), "right");
+
+  if (els.fftInfo) {
+    const parts = [];
+    if (data.samples) parts.push(data.samples + " samples");
+    if (data.dt_ms) parts.push(data.dt_ms + " ms spacing");
+    if (data.nyquist_hz) parts.push("Nyquist " + formatFrequencyTick(data.nyquist_hz) + " Hz");
+    if (data.dominant_hz) parts.push("peak " + formatFrequencyTick(data.dominant_hz) + " Hz");
+    els.fftInfo.textContent = parts.join(" | ") || "no data";
+  }
+}
+
+async function loadFft() {
+  try {
+    drawFft(await api("/api/fft"));
+  } catch (error) {
+    console.error(error);
+    drawFft({ frequencies: [], magnitudes: [], message: error.message });
+  }
+}
+
+function scheduleFftRefresh() {
+  if (fftTimer) return;
+  fftTimer = setTimeout(() => {
+    fftTimer = null;
+    loadFft();
+  }, 1500);
+}
+
+function renderAnalysisStats() {
+  if (!els.analysisStats) return;
+  const rows = [];
+  const points = analysisHistory;
+
+  if (!points.length) {
+    rows.push(["Samples", "0"]);
+  } else {
+    const times = timeValues(points);
+    let min = Infinity;
+    let max = -Infinity;
+    let minIndex = 0;
+    let maxIndex = 0;
+    let total = 0;
+    let count = 0;
+    for (let index = 0; index < points.length; index++) {
+      const value = Number(points[index].diff_mv);
+      if (!Number.isFinite(value)) continue;
+      total += value;
+      count += 1;
+      if (value < min) {
+        min = value;
+        minIndex = index;
+      }
+      if (value > max) {
+        max = value;
+        maxIndex = index;
+      }
+    }
+    const current = Number(points[points.length - 1].diff_mv) || 0;
+    const start = Number(points[0].diff_mv) || 0;
+    const recentBase = Number(points[Math.max(0, points.length - 21)].diff_mv) || 0;
+    const elapsed = times[times.length - 1] || 0;
+    const average = count ? total / count : 0;
+    rows.push(["Current", formatMv(current)]);
+    rows.push(["Start", formatMv(start)]);
+    rows.push(["Minimum", formatMv(min) + " @ " + formatSeconds(times[minIndex])]);
+    rows.push(["Maximum", formatMv(max) + " @ " + formatSeconds(times[maxIndex])]);
+    rows.push(["Swing", formatMv(max - min)]);
+    rows.push(["Net change", formatMv(current - start)]);
+    rows.push(["Recent change", formatMv(current - recentBase)]);
+    rows.push(["Average", formatMv(average)]);
+    rows.push(["Elapsed", formatSeconds(elapsed)]);
+    rows.push(["Samples", String(points.length)]);
+  }
+
+  if (latestBest) {
+    rows.push(["Best", formatMv(latestBest.best_mv) + " @ " + formatPos(latestBest.best_pos_us)]);
+  }
+  if (latestMax) {
+    rows.push(["Firmware max", formatMv(latestMax.max_mv)]);
+  }
+
+  els.analysisStats.innerHTML = "";
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    const name = document.createElement("span");
+    const data = document.createElement("strong");
+    name.textContent = label;
+    data.textContent = value;
+    row.appendChild(name);
+    row.appendChild(data);
+    els.analysisStats.appendChild(row);
+  }
+}
+
+function addAnalysisEvent(event) {
+  const fields = event.fields || {};
+  if (event.type === "READING") {
+    analysisHistory.push({
+      ms: Number(fields.ms) || 0,
+      epoch: Number(event.epoch) || 0,
+      on_mv: Number(fields.on_mv) || 0,
+      off_mv: Number(fields.off_mv) || 0,
+      diff_mv: Number(fields.diff_mv) || 0,
+    });
+    if (analysisHistory.length > 20000) analysisHistory.shift();
+  } else if (event.type === "BEST") {
+    latestBest = fields;
+  } else if (event.type === "MAX") {
+    latestMax = fields;
+  } else if ((event.type === "PULSE" && scanNumber(fields.stage, 0) < 4) ||
+             event.type === "SEEKDIR" || event.type === "DONE") {
+    controlHistory.push({
+      type: event.type,
+      ms: Number(fields.ms) || 0,
+      dir: Number(fields.dir) || 0,
+      us: Number(fields.us) || 0,
+      stage: Number(fields.stage) || 0,
+      stage_name: fields.stage_name || "",
+      d_mv: Number(fields.d_mv) || 0,
+    });
+    if (controlHistory.length > 20000) controlHistory.shift();
+  }
+}
+
+function refreshAnalysis() {
+  if (els.analysisView && els.analysisView.classList.contains("active")) {
+    drawAnalysis();
+    drawVoltage();
+    drawControl();
+    scheduleFftRefresh();
+  } else {
+    renderAnalysisStats();
+  }
+}
+
+async function loadAnalysis() {
+  const data = await api("/api/analysis");
+  analysisHistory = [];
+  latestBest = null;
+  latestMax = null;
+  analysisHoverIndex = null;
+  for (const event of data.events || []) addAnalysisEvent(event);
+  drawAnalysis();
+  drawVoltage();
+  drawControl();
+  renderAnalysisStats();
 }
 
 async function loadInitial() {
@@ -538,12 +1580,17 @@ async function loadInitial() {
   applyState(stateData);
   for (const event of historyData.events) handleEvent(event, true);
   drawReadings();
-  drawRaw();
+  drawAnalysis();
+  drawVoltage();
+  drawControl();
+  renderScan();
 }
 
 els.refreshPorts.addEventListener("click", refreshPorts);
 els.connect.addEventListener("click", connect);
 els.disconnect.addEventListener("click", disconnect);
+els.resetData.addEventListener("click", resetData);
+els.refreshFft.addEventListener("click", loadFft);
 els.sendCommand.addEventListener("click", () => sendCommand());
 els.commandInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") sendCommand();
@@ -554,15 +1601,50 @@ for (const button of document.querySelectorAll("button[data-cmd]")) {
 for (const tab of els.tabs) {
   tab.addEventListener("click", () => {
     for (const item of els.tabs) item.classList.toggle("active", item === tab);
-    const live = tab.dataset.view === "liveView";
-    els.liveView.classList.toggle("active", live);
-    els.manualView.classList.toggle("active", !live);
+    for (const view of document.querySelectorAll(".view")) {
+      view.classList.toggle("active", view.id === tab.dataset.view);
+    }
+    analysisHoverIndex = null;
     drawReadings();
-    drawRaw();
+    drawAnalysis();
+    drawVoltage();
+    drawControl();
+    drawFft(fftPayload);
+    renderScan();
+    if (tab.dataset.view === "analysisView") loadFft();
+    if (tab.dataset.view === "scanView") loadLatestScan();
   });
 }
+els.analysisChart.addEventListener("mousemove", (event) => {
+  if (!analysisHistory.length) return;
+  const rect = els.analysisChart.getBoundingClientRect();
+  const plot = plotArea(rect.width, rect.height);
+  const times = timeValues(analysisHistory);
+  const maxTime = Math.max(1, times[times.length - 1] || 1);
+  const xTicks = axisTicks(0, maxTime, 5).filter((value) => value >= 0);
+  const xMax = xTicks[xTicks.length - 1] || 1;
+  const time = Math.max(0, Math.min(xMax, ((event.clientX - rect.left - plot.left) / plot.width) * xMax));
+  let nearest = 0;
+  let distance = Infinity;
+  for (let index = 0; index < times.length; index++) {
+    const current = Math.abs(times[index] - time);
+    if (current < distance) {
+      distance = current;
+      nearest = index;
+    }
+  }
+  analysisHoverIndex = nearest;
+  drawAnalysis(false);
+});
+els.analysisChart.addEventListener("mouseleave", () => {
+  analysisHoverIndex = null;
+  drawAnalysis(false);
+});
 document.getElementById("sampleOnce").addEventListener("click", manualAction(sampleOnce));
 document.getElementById("recordNote").addEventListener("click", manualAction(recordNote));
+els.scanStart.addEventListener("click", manualAction(startScan));
+els.scanStop.addEventListener("click", manualAction(stopScan));
+els.markTop.addEventListener("click", manualAction(markScanTop));
 document.getElementById("saveLabels").addEventListener("click", manualAction(saveLabels));
 document.getElementById("applyPulseSettings").addEventListener("click", manualAction(applyPulseSettings));
 document.getElementById("pulseAOn").addEventListener("click", manualAction(() => sendCommand("MOTOR A")));
@@ -570,6 +1652,11 @@ document.getElementById("pulseBOn").addEventListener("click", manualAction(() =>
 document.getElementById("pulseOff").addEventListener("click", manualAction(() => sendCommand("MOTOR OFF")));
 els.pulseFreq.addEventListener("input", () => updatePulseWidth(derivedWidthUs(els.pulseFreq.value, els.pulseDuty.value)));
 els.pulseDuty.addEventListener("input", () => updatePulseWidth(derivedWidthUs(els.pulseFreq.value, els.pulseDuty.value)));
+for (const input of [els.rcR, els.rcC, els.rcX, els.fdemHz, els.rcNsamp]) {
+  input.addEventListener("input", updateSamplingInfo);
+}
+els.applySampling.addEventListener("click", manualAction(applySamplingSettings));
+els.applyAutoConfig.addEventListener("click", manualAction(applyAutoConfigSettings));
 els.labelA.addEventListener("input", () => setLabels({ pulse_a: els.labelA.value.trim() || "A" }));
 els.labelB.addEventListener("input", () => setLabels({ pulse_b: els.labelB.value.trim() || "B" }));
 els.ports.addEventListener("change", () => {
@@ -577,17 +1664,22 @@ els.ports.addEventListener("change", () => {
 });
 window.addEventListener("resize", () => {
   drawReadings();
-  drawRaw();
+  drawAnalysis();
+  drawVoltage();
+  drawControl();
+  drawFft(fftPayload);
 });
 
-const stream = new EventSource("/api/stream");
-stream.onmessage = (event) => {
-  try {
-    handleEvent(JSON.parse(event.data), false);
-  } catch (error) {
-    console.error(error);
-  }
-};
+function startStream() {
+  stream = new EventSource("/api/stream");
+  stream.onmessage = (event) => {
+    try {
+      handleEvent(JSON.parse(event.data), false);
+    } catch (error) {
+      console.error(error);
+    }
+  };
+}
 
 setInterval(async () => {
   try {
@@ -597,9 +1689,21 @@ setInterval(async () => {
   }
 }, 2000);
 
-updateManualDisabled(false);
-updatePulseWidth();
-refreshPorts().catch(console.error);
-loadInitial().catch(console.error);
-drawReadings();
-drawRaw();
+async function start() {
+  updateManualDisabled(false);
+  updatePulseWidth();
+  updateSamplingInfo();
+  drawReadings();
+  drawAnalysis();
+  drawVoltage();
+  drawControl();
+  drawFft(fftPayload);
+  renderScan();
+  await refreshPorts().catch(console.error);
+  await loadInitial().catch(console.error);
+  await loadAnalysis().catch(console.error);
+  await loadFft();
+  startStream();
+}
+
+start();

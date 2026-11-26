@@ -8,23 +8,37 @@
 #define PIN_B        6
 #define PIN_POT      A1
 
-#define MOD_HALF_US 50000UL
-#define SAMPLE_US   5000UL
-#define SAMPLE_N    40
-#define MANUAL_SAMPLE_N 5
+#define DEFAULT_FDEM_HZ      10.0f
+#define DEFAULT_SETTLE_X     1.0f
+#define DEFAULT_NSAMP         16
 
-#define VREF 1.1f
+#define MOD_HALF_US          50000UL
+#define SAMPLE_US            5000UL
+#define SAMPLE_N             40
+#define MANUAL_SAMPLE_N      5
+#define MANUAL_SAMPLE_MAX    10
+#define SEEK_RUNS_N          3
+#define SEEK_RUNS_MAX        5
 
-#define DIR_PULSE_US     5000
-#define CLIMB_START_US   2500
-#define CLIMB_MIN_US     100
+#define VREF                 1.1f
+
+#define DIR_PULSE_US         150UL
+#define SEEK_MAX_US          50000UL
+#define CLIMB_MIN_US         10UL
 #define CLIMB_SMOOTH_N   3
 #define NOISE_V          0.05f
-#define NO_CHANGE_LIMIT  3
-#define DESCENT_CONFIRM  2
+#define NO_CHANGE_LIMIT  1
+#define DESCENT_CONFIRM  1
 
 #define STAGE_RETURN_BEST  3
+#define STAGE_SCAN_UP      4
+#define STAGE_SCAN_DOWN    5
 #define REASON_BEST_REACHED 4
+
+#define SCAN_UP_DIR   -1
+#define SCAN_DOWN_DIR  1
+#define SCAN_PHASE_UP  0
+#define SCAN_PHASE_DOWN 1
 
 #define DISPLAY_MS  100
 #define DEBOUNCE_MS 30

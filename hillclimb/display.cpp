@@ -27,6 +27,7 @@ static const char statusSampling[] PROGMEM = "SAMP";
 static const char statusSeeking[] PROGMEM = "SEEK";
 static const char statusClimbing[] PROGMEM = "CLIMB";
 static const char statusDone[] PROGMEM = "DONE";
+static const char statusScan[] PROGMEM = "SCAN";
 
 void displayInit() {
   d.setI2CAddress(OLED_ADDR << 1);
@@ -48,6 +49,7 @@ static const char *statusText() {
     case ST_SEEKING:  return statusSeeking;
     case ST_CLIMBING: return statusClimbing;
     case ST_DONE:     return statusDone;
+    case ST_SCANNING: return statusScan;
     default:          return statusIdle;
   }
 }
