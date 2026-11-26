@@ -4,6 +4,8 @@
 #include "state.h"
 
 void measurementInit();
+bool measurementSetLedOn(bool on);
+bool measurementLedOn();
 void measurementStart();
 bool measurementStartManual();
 bool measurementBusy();

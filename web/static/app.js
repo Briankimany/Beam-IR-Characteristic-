@@ -46,6 +46,7 @@ const els = {
   liveView: document.getElementById("liveView"),
   manualView: document.getElementById("manualView"),
   scanView: document.getElementById("scanView"),
+  recoveryView: document.getElementById("recoveryView"),
   scanStart: document.getElementById("scanStart"),
   scanStop: document.getElementById("scanStop"),
   markTop: document.getElementById("markTop"),
@@ -54,6 +55,20 @@ const els = {
   scanDiffChart: document.getElementById("scanDiffChart"),
   scanVoltageChart: document.getElementById("scanVoltageChart"),
   scanSampleBody: document.getElementById("scanSampleBody"),
+  ledOn: document.getElementById("ledOn"),
+  ledOff: document.getElementById("ledOff"),
+  recoverStart: document.getElementById("recoverStart"),
+  recoverStop: document.getElementById("recoverStop"),
+  recoverTarget: document.getElementById("recoverTarget"),
+  recoverGain: document.getElementById("recoverGain"),
+  recoverBase: document.getElementById("recoverBase"),
+  recoverTol: document.getElementById("recoverTol"),
+  recoverMaxSteps: document.getElementById("recoverMaxSteps"),
+  recoverState: document.getElementById("recoverState"),
+  recoverSummary: document.getElementById("recoverSummary"),
+  recoverChordChart: document.getElementById("recoverChordChart"),
+  recoverStepBody: document.getElementById("recoverStepBody"),
+  chordSource: document.getElementById("chordSource"),
   modState: document.getElementById("modState"),
   pulseState: document.getElementById("pulseState"),
   captureState: document.getElementById("captureState"),
@@ -87,6 +102,12 @@ let scanDataset = emptyScanDataset();
 let scanStartMs = null;
 let scanRunning = false;
 let scanTopMs = null;
+let ledOn = false;
+let recoveryDataset = emptyRecoveryDataset();
+let recoverySourceSamples = [];
+let recoveryRunning = false;
+let recoveryTargetMv = 0;
+let recoveryBaseUs = 0;
 const plotlyConfig = { displaylogo: false, responsive: true, scrollZoom: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] };
 
 function formatV(mv) {
@@ -107,6 +128,25 @@ function emptyScanDataset() {
     started_ms: null,
     ended_ms: null,
     duration_ms: 0,
+    sample_count: 0,
+    samples: [],
+  };
+}
+
+function emptyRecoveryDataset() {
+  return {
+    recover_id: 0,
+    axis: "up",
+    started_ms: null,
+    ended_ms: null,
+    duration_ms: 0,
+    target_mv: 0,
+    gain: 0,
+    base_us: 0,
+    tol_mv: 0,
+    max_steps: 0,
+    reason: null,
+    reason_name: null,
     sample_count: 0,
     samples: [],
   };
@@ -139,6 +179,49 @@ function plotlyLines(element, traces, title, yTitle, xTitle, extra) {
     return;
   }
   window.Plotly.react(element, traces, scanPlotLayout(title, yTitle, xTitle, extra), plotlyConfig);
+}
+
+function plotlyChords(element, samples, source) {
+  if (!element) return;
+  if (!window.Plotly) {
+    element.textContent = "Plotly.js unavailable";
+    return;
+  }
+  const points = samples.slice(-240);
+  if (!points.length) {
+    element.textContent = "no scan or recovery samples yet";
+    return;
+  }
+  const values = points.map((sample) => scanNumber(sample.diff_mv, 0));
+  const yValues = points.map((sample, index) => (
+    source === "scan" ? scanNumber(sample.cycle_index, index) : scanNumber(sample.step, index + 1)
+  ));
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const trace = {
+    x: yValues.map(() => 1),
+    y: yValues,
+    type: "bar",
+    orientation: "h",
+    width: 0.8,
+    marker: {
+      color: values,
+      colorscale: [[0, "#2b6cb0"], [0.5, "#d6bc74"], [1, "#f85149"]],
+      cmin: low === high ? low - 1 : low,
+      cmax: low === high ? high + 1 : high,
+      colorbar: { title: { text: "mV", side: "right" }, len: 0.8 },
+    },
+    hovertemplate: source === "scan" ? "cycle %{y}<br>%{marker.color:.1f} mV<extra></extra>" : "step %{y}<br>%{marker.color:.1f} mV<extra></extra>",
+  };
+  const yTitle = source === "scan" ? "cycle" : "step";
+  const layout = scanPlotLayout("Voltage chords", yTitle, "", {
+    barmode: "overlay",
+    showlegend: false,
+    margin: { l: 55, r: 60, t: 35, b: 35 },
+    xaxis: { range: [0, 1.15], showticklabels: false, fixedrange: true, gridcolor: "#1f2937", zerolinecolor: "#34415a" },
+    yaxis: { title: yTitle, autorange: "reversed", gridcolor: "#1f2937", zerolinecolor: "#34415a" },
+  });
+  window.Plotly.react(element, [trace], layout, plotlyConfig);
 }
 
 function scanTrace(samples, key, name, color, dash, unit) {
@@ -317,6 +400,169 @@ async function stopScan() {
 
 async function markScanTop() {
   await annotate("SCAN_TOP", "top");
+}
+
+function renderRecoverySummary(samples) {
+  if (!els.recoverSummary) return;
+  const values = samples.map((sample) => scanNumber(sample.diff_mv, 0));
+  const peak = values.length ? Math.max(...values) : 0;
+  const last = values.length ? values[values.length - 1] : 0;
+  const target = scanNumber(recoveryDataset.target_mv, recoveryTargetMv);
+  const base = scanNumber(recoveryDataset.base_us, recoveryBaseUs);
+  const steps = scanNumber(recoveryDataset.step_count, samples.length);
+  const gain = scanNumber(recoveryDataset.gain, Number(els.recoverGain ? els.recoverGain.value : 0));
+  const pulse = samples.length ? scanNumber(samples[samples.length - 1].pulse_us, base) : base;
+  const rows = [
+    ["LED", ledOn ? "ON" : "OFF"],
+    ["STATE", recoveryRunning ? "RECOVERING" : "IDLE"],
+    ["RECOVERY", recoveryDataset.recover_id ? "#" + recoveryDataset.recover_id : "none"],
+    ["TARGET", formatV(target)],
+    ["BASE", widthText(base)],
+    ["GAIN", gain.toFixed(2) + "x"],
+    ["PULSE", widthText(pulse)],
+    ["STEPS", String(steps)],
+    ["DIFF", formatV(last)],
+    ["PEAK", formatV(peak)],
+    ["ERROR", formatV(target - last)],
+    ["REASON", recoveryDataset.reason_name || "none"],
+  ];
+  els.recoverSummary.innerHTML = "";
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    const name = document.createElement("span");
+    const data = document.createElement("strong");
+    name.textContent = label;
+    data.textContent = value;
+    row.appendChild(name);
+    row.appendChild(data);
+    els.recoverSummary.appendChild(row);
+  }
+}
+
+function renderRecoverySteps(samples) {
+  if (!els.recoverStepBody) return;
+  els.recoverStepBody.innerHTML = "";
+  const rows = samples.slice(-500).reverse();
+  for (const sample of rows) {
+    const values = [
+      String(scanNumber(sample.step, 0)),
+      (scanNumber(sample.time_ms, 0) / 1000).toFixed(3) + " s",
+      widthText(scanNumber(sample.pulse_us, 0)),
+      String(scanNumber(sample.capture_id, 0)),
+      formatV(sample.diff_mv),
+      formatV(sample.error_mv),
+    ];
+    const row = document.createElement("tr");
+    for (const value of values) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.appendChild(cell);
+    }
+    els.recoverStepBody.appendChild(row);
+  }
+}
+
+function updateRecoveryControls() {
+  if (!els.recoverStart || !els.recoverStop || !els.recoverState) return;
+  const connected = Boolean(els.connection && els.connection.classList.contains("connected"));
+  const target = Number(els.recoverTarget ? els.recoverTarget.value : recoveryTargetMv) || 0;
+  const base = Number(els.recoverBase ? els.recoverBase.value : recoveryBaseUs) || 0;
+  if (els.ledOn) els.ledOn.disabled = !connected || ledOn || recoveryRunning || scanRunning;
+  if (els.ledOff) els.ledOff.disabled = !connected || !ledOn;
+  els.recoverStart.disabled = !connected || !target || !base || recoveryRunning || scanRunning;
+  els.recoverStop.disabled = !connected || !recoveryRunning;
+  setBadge(els.recoverState, recoveryRunning, "RECOVERING", ledOn ? "LED ON" : "IDLE");
+  if (els.modState) setBadge(els.modState, ledOn, "D9 HIGH", "D9 LOW");
+}
+
+function renderRecovery(data) {
+  if (data) recoveryDataset = data;
+  const samples = Array.isArray(recoveryDataset.samples) ? recoveryDataset.samples : [];
+  const useRecoveryChords = recoveryRunning && samples.length > 0;
+  const source = useRecoveryChords ? "recovery" : "scan";
+  const sourceSamples = useRecoveryChords ? samples : recoverySourceSamples;
+  plotlyChords(els.recoverChordChart, sourceSamples, source);
+  if (els.chordSource) {
+    els.chordSource.textContent = useRecoveryChords
+      ? "active recovery steps"
+      : (recoverySourceSamples.length ? "last completed scan" : "no data");
+  }
+  renderRecoverySummary(samples);
+  renderRecoverySteps(samples);
+  updateRecoveryControls();
+}
+
+async function refreshRecoveryTarget() {
+  try {
+    const list = await api("/api/scans");
+    const completed = (list.scans || []).filter((row) => !row.active);
+    const scan = completed[0];
+    if (!scan) {
+      recoveryTargetMv = 0;
+      recoveryBaseUs = 0;
+      recoverySourceSamples = [];
+      renderRecovery();
+      return;
+    }
+    const data = await api("/api/scans/" + scan.scan_id);
+    const analysisData = await api("/api/scans/" + scan.scan_id + "/analysis");
+    const analysisResult = analysisData.analysis || {};
+    recoveryTargetMv = scanNumber(analysisResult.max_mv, 0);
+    recoveryBaseUs = scanNumber(scan.pulse_width_us, scanNumber(data.pulse_width_us, 0));
+    recoverySourceSamples = (data.samples || []).map((sample) => ({
+      cycle_index: scanNumber(sample.cycle_index, 0),
+      step: scanNumber(sample.cycle_index, 0),
+      diff_mv: scanNumber(sample.diff_mv, 0),
+    }));
+    if (els.recoverTarget && document.activeElement !== els.recoverTarget) {
+      els.recoverTarget.value = String(Math.round(recoveryTargetMv));
+    }
+    if (els.recoverBase && document.activeElement !== els.recoverBase) {
+      els.recoverBase.value = String(Math.round(recoveryBaseUs));
+    }
+    renderRecovery();
+  } catch (error) {
+    els.lastResponse.textContent = error.message;
+  }
+}
+
+async function loadLatestRecovery() {
+  try {
+    const list = await api("/api/recover");
+    const active = (list.recoveries || []).find((row) => row.active) || (list.recoveries || [])[0];
+    if (!active) {
+      recoveryRunning = false;
+      renderRecovery(emptyRecoveryDataset());
+      return;
+    }
+    const data = await api("/api/recover/" + active.recover_id);
+    recoveryRunning = Boolean(active.active);
+    renderRecovery(data);
+  } catch (error) {
+    els.lastResponse.textContent = error.message;
+  }
+}
+
+async function startRecovery() {
+  const target = scanNumber(els.recoverTarget ? els.recoverTarget.value : recoveryTargetMv, recoveryTargetMv);
+  const gain = scanNumber(els.recoverGain ? els.recoverGain.value : 1, 1);
+  const base = scanNumber(els.recoverBase ? els.recoverBase.value : recoveryBaseUs, recoveryBaseUs);
+  const tol = scanNumber(els.recoverTol ? els.recoverTol.value : 5, 5);
+  const maxSteps = scanNumber(els.recoverMaxSteps ? els.recoverMaxSteps.value : 120, 120);
+  if (!target || !base) {
+    els.lastResponse.textContent = "target and base pulse required";
+    return;
+  }
+  await sendCommand("RECOVER START " + Math.round(target) + " " + gain.toFixed(2)
+    + " " + Math.round(base) + " " + Math.round(tol) + " " + Math.round(maxSteps));
+}
+
+async function stopRecovery() {
+  await sendCommand("RECOVER STOP");
+}
+
+async function setLed(on) {
+  await sendCommand(on ? "LED ON" : "LED OFF");
 }
 
 async function api(path, options) {
@@ -504,6 +750,12 @@ function clearRecordedData() {
   scanStartMs = null;
   scanRunning = false;
   scanTopMs = null;
+  ledOn = false;
+  recoveryDataset = emptyRecoveryDataset();
+  recoverySourceSamples = [];
+  recoveryRunning = false;
+  recoveryTargetMv = 0;
+  recoveryBaseUs = 0;
   els.eventsBody.innerHTML = "";
   els.diff.textContent = formatV(0);
   els.max.textContent = formatV(0);
@@ -800,7 +1052,86 @@ function handleEvent(event, initial) {
     scanDataset.sample_count = scanNumber(fields.sample_count, scanDataset.samples.length);
     scanDataset.reason = fields.reason;
     scanRunning = false;
-    if (!initial) renderScan();
+    if (!initial) {
+      renderScan();
+      refreshRecoveryTarget();
+    }
+  } else if (event.type === "LED") {
+    ledOn = Boolean(fields.on);
+    if (!initial) renderRecovery();
+  } else if (event.type === "RECOVER_START") {
+    const startMs = scanNumber(fields.ms, 0);
+    const target = scanNumber(fields.target_mv, 0);
+    const gain = scanNumber(fields.gain, 1);
+    const base = scanNumber(fields.base_us, 0);
+    recoveryTargetMv = target;
+    recoveryBaseUs = base;
+    recoveryRunning = true;
+    recoveryDataset = {
+      recover_id: scanNumber(fields.recover_id, 0),
+      axis: "up",
+      started_ms: startMs,
+      ended_ms: null,
+      duration_ms: 0,
+      target_mv: target,
+      gain: gain,
+      base_us: base,
+      tol_mv: scanNumber(fields.tol_mv, 0),
+      max_steps: scanNumber(fields.max_steps, 0),
+      reason: null,
+      reason_name: null,
+      step_count: 0,
+      samples: [],
+    };
+    if (els.recoverTarget && document.activeElement !== els.recoverTarget) {
+      els.recoverTarget.value = String(Math.round(target));
+    }
+    if (els.recoverBase && document.activeElement !== els.recoverBase) {
+      els.recoverBase.value = String(Math.round(base));
+    }
+    if (!initial) renderRecovery();
+  } else if (event.type === "RECOVER_STEP") {
+    const stepId = scanNumber(fields.recover_id, 0);
+    const stepMs = scanNumber(fields.ms, 0);
+    if (!recoveryDataset.recover_id || recoveryDataset.recover_id !== stepId) {
+      recoveryRunning = true;
+      recoveryDataset = {
+        recover_id: stepId,
+        axis: "up",
+        started_ms: stepMs,
+        ended_ms: null,
+        duration_ms: 0,
+        target_mv: scanNumber(recoveryDataset.target_mv, recoveryTargetMv),
+        gain: scanNumber(recoveryDataset.gain, Number(els.recoverGain ? els.recoverGain.value : 1)),
+        base_us: scanNumber(recoveryDataset.base_us, recoveryBaseUs),
+        tol_mv: scanNumber(recoveryDataset.tol_mv, 5),
+        max_steps: scanNumber(recoveryDataset.max_steps, 120),
+        reason: null,
+        reason_name: null,
+        step_count: 0,
+        samples: [],
+      };
+    }
+    recoveryDataset.samples.push({
+      step: scanNumber(fields.step, recoveryDataset.samples.length + 1),
+      time_ms: Math.max(0, stepMs - scanNumber(recoveryDataset.started_ms, stepMs)),
+      pulse_us: scanNumber(fields.pulse_us, recoveryDataset.base_us),
+      capture_id: scanNumber(fields.capture_id, 0),
+      diff_mv: scanNumber(fields.diff_mv, 0),
+      error_mv: scanNumber(fields.error_mv, 0),
+    });
+    recoveryDataset.step_count = recoveryDataset.samples.length;
+    recoveryDataset.duration_ms = Math.max(0, stepMs - scanNumber(recoveryDataset.started_ms, stepMs));
+    recoveryRunning = true;
+    if (!initial) renderRecovery();
+  } else if (event.type === "RECOVER_END") {
+    recoveryDataset.ended_ms = scanNumber(fields.ms, 0);
+    recoveryDataset.duration_ms = Math.max(0, recoveryDataset.ended_ms - scanNumber(recoveryDataset.started_ms, recoveryDataset.ended_ms));
+    recoveryDataset.step_count = scanNumber(fields.step_count, recoveryDataset.samples.length);
+    recoveryDataset.reason = fields.reason;
+    recoveryDataset.reason_name = fields.reason_name;
+    recoveryRunning = false;
+    if (!initial) renderRecovery();
   } else if (event.type === "ACK" || event.type === "ERR") {
     els.lastResponse.textContent = event.type + " " + fields.cmd;
   }
@@ -1621,8 +1952,13 @@ for (const tab of els.tabs) {
     drawControl();
     drawFft(fftPayload);
     renderScan();
+    renderRecovery();
     if (tab.dataset.view === "analysisView") loadFft();
     if (tab.dataset.view === "scanView") loadLatestScan();
+    if (tab.dataset.view === "recoveryView") {
+      loadLatestRecovery();
+      refreshRecoveryTarget();
+    }
   });
 }
 els.analysisChart.addEventListener("mousemove", (event) => {
@@ -1655,6 +1991,10 @@ document.getElementById("recordNote").addEventListener("click", manualAction(rec
 els.scanStart.addEventListener("click", manualAction(startScan));
 els.scanStop.addEventListener("click", manualAction(stopScan));
 els.markTop.addEventListener("click", manualAction(markScanTop));
+els.ledOn.addEventListener("click", manualAction(() => setLed(true)));
+els.ledOff.addEventListener("click", manualAction(() => setLed(false)));
+els.recoverStart.addEventListener("click", manualAction(startRecovery));
+els.recoverStop.addEventListener("click", manualAction(stopRecovery));
 document.getElementById("saveLabels").addEventListener("click", manualAction(saveLabels));
 document.getElementById("applyPulseSettings").addEventListener("click", manualAction(applyPulseSettings));
 document.getElementById("pulseAOn").addEventListener("click", manualAction(() => sendCommand("MOTOR A")));
@@ -1709,6 +2049,8 @@ async function start() {
   drawControl();
   drawFft(fftPayload);
   renderScan();
+  renderRecovery();
+  refreshRecoveryTarget().catch(console.error);
   await refreshPorts().catch(console.error);
   await loadInitial().catch(console.error);
   await loadAnalysis().catch(console.error);

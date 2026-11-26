@@ -289,6 +289,42 @@ def scan_analysis(scan_id: int) -> Response:
     return jsonify(data)
 
 
+@app.get("/api/recover")
+def recoveries() -> Response:
+    rows = []
+    state = store.state()
+    for recover_id in store.recovery_ids():
+        data = store.recovery_dataset(recover_id)
+        if not data:
+            continue
+        rows.append({
+            "recover_id": recover_id,
+            "active": state["recover"]["active"] and state["recover"]["id"] == recover_id,
+            "sample_count": data["sample_count"],
+            "target_mv": data["target_mv"],
+            "gain": data["gain"],
+            "base_us": data["base_us"],
+        })
+    return jsonify({"recoveries": rows})
+
+
+@app.get("/api/recover/current")
+def current_recovery() -> Response:
+    ids = store.recovery_ids()
+    if not ids:
+        return jsonify({"recover_id": 0, "axis": "up", "samples": [], "empty": True})
+    data = store.recovery_dataset(ids[0])
+    return jsonify(data or {"recover_id": 0, "axis": "up", "samples": [], "empty": True})
+
+
+@app.get("/api/recover/<int:recover_id>")
+def recovery_data(recover_id: int) -> Response:
+    data = store.recovery_dataset(recover_id)
+    if not data:
+        return jsonify({"ok": False, "error": "recovery not found"}), 404
+    return jsonify(data)
+
+
 @app.get("/api/stream")
 def stream() -> Response:
     subscriber = store.subscribe()

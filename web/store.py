@@ -15,7 +15,7 @@ from scan import analyze_scan
 from serial_manager import SerialLine
 
 MODE_NAMES = {0: "SAMPLE", 1: "HILL"}
-STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING"}
+STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING", 6: "RECOVERING"}
 
 
 def _as_int(value: Any) -> int:
@@ -32,6 +32,7 @@ class SessionStore:
         self._subscribers: set[queue.Queue] = set()
         self._seq = 0
         self._scans: dict[int, dict[str, Any]] = {}
+        self._recoveries: dict[int, dict[str, Any]] = {}
 
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.log_dir = Path(log_dir).resolve()
@@ -84,6 +85,25 @@ class SessionStore:
                 "phase": None,
                 "cycle_index": 0,
                 "sample_count": 0,
+            },
+            "led_on": False,
+            "last_led": None,
+            "last_recover_start": None,
+            "last_recover_step": None,
+            "last_recover_end": None,
+            "recover": {
+                "active": False,
+                "id": 0,
+                "pulse_us": 0,
+                "step_count": 0,
+                "target_mv": 0,
+                "gain": 0,
+                "base_us": 0,
+                "tol_mv": 0,
+                "max_steps": 0,
+                "reason": None,
+                "reason_name": None,
+                "diff_mv": 0,
             },
             "last_command": None,
             "last_response": None,
@@ -224,12 +244,70 @@ class SessionStore:
         data["analysis"] = analyze_scan(data, snapshot.get("last_raw"), snapshot.get("last_sampling"))
         return data
 
+    def recovery_events(self, limit: int = 20000) -> list[dict[str, Any]]:
+        with self._lock:
+            events = [event for event in self._history
+                      if event["type"] in ("LED", "RECOVER_START", "RECOVER_STEP", "RECOVER_END")]
+            return events[-limit:]
+
+    def recovery_ids(self) -> list[int]:
+        with self._lock:
+            return sorted(self._recoveries, reverse=True)
+
+    def recovery_dataset(self, recover_id: int) -> dict[str, Any] | None:
+        try:
+            value = int(recover_id)
+        except (TypeError, ValueError):
+            return None
+        with self._lock:
+            record = self._recoveries.get(value)
+            if not record:
+                return None
+            source_samples = list(record.get("samples", []))
+            start_ms = record.get("start_ms")
+            if start_ms is None and source_samples:
+                start_ms = _as_int(source_samples[0].get("ms"))
+            start_ms = _as_int(start_ms)
+            samples = []
+            for sample in source_samples:
+                ms = _as_int(sample.get("ms"))
+                samples.append({
+                    "time_ms": max(0, ms - start_ms),
+                    "step": _as_int(sample.get("step")),
+                    "pulse_direction": _as_int(sample.get("dir")),
+                    "pulse_us": _as_int(sample.get("pulse_us")),
+                    "capture_id": _as_int(sample.get("capture_id")),
+                    "diff_mv": _as_int(sample.get("diff_mv")),
+                    "error_mv": _as_int(sample.get("error_mv")),
+                })
+            end_ms = record.get("end_ms")
+            last_ms = _as_int(end_ms) if end_ms is not None else (
+                _as_int(source_samples[-1].get("ms")) if source_samples else start_ms
+            )
+            return {
+                "recover_id": value,
+                "axis": "up",
+                "started_ms": start_ms,
+                "ended_ms": end_ms,
+                "duration_ms": max(0, last_ms - start_ms),
+                "target_mv": _as_int(record.get("target_mv")),
+                "gain": record.get("gain", 0),
+                "base_us": _as_int(record.get("base_us")),
+                "tol_mv": _as_int(record.get("tol_mv")),
+                "max_steps": _as_int(record.get("max_steps")),
+                "reason": record.get("reason"),
+                "reason_name": record.get("reason_name"),
+                "sample_count": len(samples),
+                "samples": samples,
+            }
+
     def reset(self) -> None:
         with self._lock:
             labels = dict(self._state["labels"])
             manual = dict(self._state["manual"])
             self._history.clear()
             self._scans.clear()
+            self._recoveries.clear()
             self._seq = 0
             self._state = self._default_state()
             self._state["labels"] = labels
@@ -260,7 +338,12 @@ class SessionStore:
             snapshot["last_scan_start"] = self._copy_value(self._state["last_scan_start"])
             snapshot["last_scan_sample"] = self._copy_value(self._state["last_scan_sample"])
             snapshot["last_scan_end"] = self._copy_value(self._state["last_scan_end"])
+            snapshot["last_led"] = self._copy_value(self._state["last_led"])
+            snapshot["last_recover_start"] = self._copy_value(self._state["last_recover_start"])
+            snapshot["last_recover_step"] = self._copy_value(self._state["last_recover_step"])
+            snapshot["last_recover_end"] = self._copy_value(self._state["last_recover_end"])
             snapshot["scan"] = dict(self._state["scan"])
+            snapshot["recover"] = dict(self._state["recover"])
             return snapshot
 
     def close(self) -> None:
@@ -363,6 +446,12 @@ class SessionStore:
         elif event_type == "MANUAL":
             self._state["manual"] = dict(fields)
 
+        elif event_type == "LED":
+            on = bool(fields.get("on"))
+            self._state["led_on"] = on
+            self._state["last_led"] = dict(fields)
+            self._state["manual"]["mod_on"] = on
+
         elif event_type == "MSAMPLE":
             self._state["last_msample"] = dict(fields)
             self._state["capture_id"] = fields.get("capture_id", self._state["capture_id"])
@@ -456,6 +545,88 @@ class SessionStore:
             self._state["last_scan_end"] = dict(fields)
             self._state["scan"]["active"] = False
             self._state["scan"]["sample_count"] = _as_int(fields.get("sample_count"))
+
+        elif event_type == "RECOVER_START":
+            recover_id = _as_int(fields.get("recover_id"))
+            self._recoveries[recover_id] = {
+                "id": recover_id,
+                "start_ms": _as_int(fields.get("ms")),
+                "target_mv": _as_int(fields.get("target_mv")),
+                "gain": fields.get("gain", 0),
+                "base_us": _as_int(fields.get("base_us")),
+                "tol_mv": _as_int(fields.get("tol_mv")),
+                "max_steps": _as_int(fields.get("max_steps")),
+                "samples": [],
+                "end_ms": None,
+                "reason": None,
+                "reason_name": None,
+            }
+            self._state["last_recover_start"] = dict(fields)
+            self._state["last_recover_step"] = None
+            self._state["last_recover_end"] = None
+            self._state["recover"] = {
+                "active": True,
+                "id": recover_id,
+                "pulse_us": _as_int(fields.get("base_us")),
+                "step_count": 0,
+                "target_mv": _as_int(fields.get("target_mv")),
+                "gain": fields.get("gain", 0),
+                "base_us": _as_int(fields.get("base_us")),
+                "tol_mv": _as_int(fields.get("tol_mv")),
+                "max_steps": _as_int(fields.get("max_steps")),
+                "reason": None,
+                "reason_name": None,
+                "diff_mv": 0,
+            }
+
+        elif event_type == "RECOVER_STEP":
+            recover_id = _as_int(fields.get("recover_id"))
+            record = self._recoveries.setdefault(recover_id, {
+                "id": recover_id,
+                "start_ms": 0,
+                "target_mv": 0,
+                "gain": 0,
+                "base_us": 0,
+                "tol_mv": 0,
+                "max_steps": 0,
+                "samples": [],
+                "end_ms": None,
+                "reason": None,
+                "reason_name": None,
+            })
+            record["samples"].append(dict(fields))
+            self._state["last_recover_step"] = dict(fields)
+            recover_state = self._state["recover"]
+            recover_state["active"] = True
+            recover_state["id"] = recover_id
+            recover_state["pulse_us"] = _as_int(fields.get("pulse_us"))
+            recover_state["step_count"] = len(record["samples"])
+            recover_state["diff_mv"] = _as_int(fields.get("diff_mv"))
+
+        elif event_type == "RECOVER_END":
+            recover_id = _as_int(fields.get("recover_id"))
+            record = self._recoveries.setdefault(recover_id, {
+                "id": recover_id,
+                "start_ms": 0,
+                "target_mv": 0,
+                "gain": 0,
+                "base_us": 0,
+                "tol_mv": 0,
+                "max_steps": 0,
+                "samples": [],
+                "end_ms": None,
+                "reason": None,
+                "reason_name": None,
+            })
+            record["end_ms"] = _as_int(fields.get("ms"))
+            record["reason"] = _as_int(fields.get("reason"))
+            record["reason_name"] = fields.get("reason_name")
+            self._state["last_recover_end"] = dict(fields)
+            self._state["recover"]["active"] = False
+            self._state["recover"]["step_count"] = _as_int(fields.get("step_count"))
+            self._state["recover"]["reason"] = _as_int(fields.get("reason"))
+            self._state["recover"]["reason_name"] = fields.get("reason_name")
+            self._state["recover"]["diff_mv"] = _as_int(fields.get("diff_mv"))
 
         elif kind == "command":
             self._state["last_command"] = fields.get("cmd")

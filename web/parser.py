@@ -7,9 +7,10 @@ from typing import Any
 from serial_manager import SerialLine
 
 MODE_NAMES = {0: "SAMPLE", 1: "HILL"}
-STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING"}
-STAGE_NAMES = {0: "SEEK", 1: "RETURN", 2: "CLIMB", 3: "RETURN_BEST", 4: "SCAN_UP", 5: "SCAN_DOWN"}
+STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING", 6: "RECOVERING"}
+STAGE_NAMES = {0: "SEEK", 1: "RETURN", 2: "CLIMB", 3: "RETURN_BEST", 4: "SCAN_UP", 5: "SCAN_DOWN", 6: "RECOVER_UP"}
 REASON_NAMES = {0: "MIN_REACHED", 1: "STOP", 2: "TRIGGER", 3: "MODE_CHANGE", 4: "BEST_REACHED"}
+RECOVER_REASON_NAMES = {0: "TARGET", 1: "STOP", 2: "STALL", 3: "MAX_STEPS", 4: "TIMEOUT"}
 PHASE_NAMES = {0: "UP", 1: "DOWN"}
 
 
@@ -206,6 +207,45 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
             "reason": reason,
             "reason_name": _name(REASON_NAMES, reason),
             "sample_count": _int(parts, 5),
+        }
+
+    if kind == "LED":
+        on = bool(_int(parts, 3))
+        return kind, {"ms": _int(parts, 2), "on": on, "state": "ON" if on else "OFF"}
+
+    if kind == "RECOVER_START":
+        return kind, {
+            "ms": _int(parts, 2),
+            "recover_id": _int(parts, 3),
+            "target_mv": _int(parts, 4),
+            "gain": _float(parts, 5),
+            "base_us": _int(parts, 6),
+            "tol_mv": _int(parts, 7),
+            "max_steps": _int(parts, 8),
+        }
+
+    if kind == "RECOVER_STEP":
+        return kind, {
+            "ms": _int(parts, 2),
+            "recover_id": _int(parts, 3),
+            "step": _int(parts, 4),
+            "dir": _int(parts, 5),
+            "pulse_us": _int(parts, 6),
+            "capture_id": _int(parts, 7),
+            "diff_mv": _int(parts, 8),
+            "error_mv": _int(parts, 9),
+        }
+
+    if kind == "RECOVER_END":
+        reason = _int(parts, 4)
+        return kind, {
+            "ms": _int(parts, 2),
+            "recover_id": _int(parts, 3),
+            "reason": reason,
+            "reason_name": _name(RECOVER_REASON_NAMES, reason),
+            "step_count": _int(parts, 5),
+            "capture_id": _int(parts, 6),
+            "diff_mv": _int(parts, 7),
         }
 
     if kind == "HELP":

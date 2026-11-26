@@ -33,16 +33,17 @@
 #define STAGE_RETURN_BEST  3
 #define STAGE_SCAN_UP      4
 #define STAGE_SCAN_DOWN    5
+#define STAGE_RECOVER_UP   6
 #define REASON_BEST_REACHED 4
+#define RECOVER_TARGET     0
+#define RECOVER_STOPPED    1
+#define RECOVER_STALL      2
+#define RECOVER_MAX_STEPS  3
+#define RECOVER_TIMEOUT    4
 
 #define SCAN_UP_DIR   -1
 #define SCAN_DOWN_DIR  1
 #define SCAN_PHASE_UP  0
 #define SCAN_PHASE_DOWN 1
 
-#define DISPLAY_MS  100
 #define DEBOUNCE_MS 30
-
-#define OLED_W 128
-#define OLED_H 64
-#define OLED_ADDR 0x3C

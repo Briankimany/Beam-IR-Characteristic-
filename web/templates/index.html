@@ -23,6 +23,7 @@
     <button class="tab" data-view="liveView">Live telemetry</button>
     <button class="tab" data-view="manualView">Manual bench</button>
     <button class="tab" data-view="scanView">Scan</button>
+    <button class="tab" data-view="recoveryView">Recovery</button>
   </nav>
 
   <section class="panel connection-strip">
@@ -307,6 +308,64 @@
               <tr><th>TIME</th><th>CYCLE</th><th>PHASE</th><th>PULSE</th><th>ON</th><th>OFF</th><th>DIFF</th></tr>
             </thead>
             <tbody id="scanSampleBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="recoveryView" class="view">
+    <main class="recovery-grid">
+      <section class="panel recovery-controls">
+        <div class="panel-head">
+          <h2>Return to peak</h2>
+          <span id="recoverState" class="badge disconnected">IDLE</span>
+        </div>
+        <div class="button-grid three">
+          <button id="ledOn">LED ON</button>
+          <button id="ledOff">LED OFF</button>
+          <button id="recoverStop">Stop recovery</button>
+        </div>
+        <div class="field-grid">
+          <div>
+            <label class="field-label" for="recoverTarget">Target (mV)</label>
+            <input id="recoverTarget" type="number" min="1" step="1" value="0">
+          </div>
+          <div>
+            <label class="field-label" for="recoverGain">Gain K</label>
+            <input id="recoverGain" type="number" min="0.01" max="10" step="0.01" value="1.00">
+          </div>
+          <div>
+            <label class="field-label" for="recoverBase">Base pulse (us)</label>
+            <input id="recoverBase" type="number" min="100" max="50000" step="100" value="0">
+          </div>
+          <div>
+            <label class="field-label" for="recoverTol">Tolerance (mV)</label>
+            <input id="recoverTol" type="number" min="0" step="1" value="5">
+          </div>
+          <div>
+            <label class="field-label" for="recoverMaxSteps">Max steps</label>
+            <input id="recoverMaxSteps" type="number" min="1" max="1000" step="1" value="120">
+          </div>
+          <button id="recoverStart">Start recovery</button>
+        </div>
+        <div id="recoverSummary" class="summary"></div>
+        <p class="hint">LED ON holds D9 HIGH and blocks sampling. Recovery forces D9 LOW, then pulses D6 / B upward only until the last scan peak is reached.</p>
+      </section>
+
+      <section class="panel recovery-chart">
+        <div class="panel-head"><h2>Voltage chords</h2><span id="chordSource" class="muted">no scan yet</span></div>
+        <div id="recoverChordChart" class="plot"></div>
+      </section>
+
+      <section class="panel recovery-steps">
+        <div class="panel-head"><h2>Recovery steps</h2></div>
+        <div class="scan-table-wrap">
+          <table class="sample-table">
+            <thead>
+              <tr><th>STEP</th><th>TIME</th><th>PULSE</th><th>CAPTURE</th><th>DIFF</th><th>ERROR</th></tr>
+            </thead>
+            <tbody id="recoverStepBody"></tbody>
           </table>
         </div>
       </section>

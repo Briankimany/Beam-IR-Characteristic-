@@ -5,9 +5,9 @@
 #include "motor.h"
 #include "auto_climb.h"
 #include "scan.h"
+#include "recover_max.h"
 #include "serial_console.h"
 #include "telemetry.h"
-#include "display.h"
 #include "control.h"
 
 SystemState sys;
@@ -20,7 +20,7 @@ void statePushReading(float v) {
 }
 
 void runActiveMode(uint8_t reason) {
-  if (scanActive()) return;
+  if (scanActive() || recoverActive() || measurementLedOn()) return;
   autoClimbStop(reason);
   motorStop();
   measurementCancel();
@@ -75,18 +75,20 @@ void setup() {
   measurementInit();
   autoClimbInit();
   scanInit();
-  displayInit();
+  recoverInit();
   telemetryInit();
   consoleInit();
   telemetryMode();
   telemetryStatus();
-  displayRefreshNow();
 }
 
 void loop() {
   consoleService();
 
-  if (buttonPressed(modeState, modeLast, modeTime, PIN_MODE_BTN) && !scanActive()) {
+  if (buttonPressed(modeState, modeLast, modeTime, PIN_MODE_BTN) && !scanActive() && !recoverActive()) {
+    bool ledWasOn = measurementLedOn();
+    measurementSetLedOn(false);
+    if (ledWasOn) telemetryLed(millis(), false);
     autoClimbStop(3);
     motorStop();
     measurementCancel();
@@ -94,7 +96,6 @@ void loop() {
     sys.status = ST_IDLE;
     telemetryMode();
     telemetryStatus();
-    displayRefreshNow();
   }
 
   if (buttonPressed(triggerState, triggerLast, triggerTime, PIN_TRIG)) {
@@ -105,5 +106,5 @@ void loop() {
   measurementService();
   autoClimbService();
   scanService();
-  displayService();
+  recoverService();
 }

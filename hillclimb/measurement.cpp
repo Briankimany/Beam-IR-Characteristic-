@@ -9,6 +9,7 @@ static float rcFdemHz = DEFAULT_FDEM_HZ;
 static uint16_t rcNsamp = DEFAULT_NSAMP;
 
 static bool capturing;
+static bool ledOn;
 static bool modLevel;
 static unsigned long lastModUs;
 static unsigned long lastSampleUs;
@@ -89,9 +90,21 @@ void measurementInit() {
   digitalWrite(PIN_MOD, LOW);
   sys.last.valid = false;
   capturing = false;
+  ledOn = false;
   manualCapturing = false;
   manualCaptureDone = false;
   idx = 0;
+}
+
+bool measurementSetLedOn(bool on) {
+  if (on && measurementBusy()) return false;
+  ledOn = on;
+  digitalWrite(PIN_MOD, on ? HIGH : LOW);
+  return true;
+}
+
+bool measurementLedOn() {
+  return ledOn;
 }
 
 void measurementSetRC(float ROhms, float CFarads, float X, float FdemHz, uint16_t Nsamp) {
@@ -132,7 +145,7 @@ uint8_t measurementManualCount() {
 }
 
 void measurementStart() {
-  if (manualCapturing) return;
+  if (manualCapturing || ledOn) return;
   idx = 0;
   for (uint8_t i = 0; i < (SAMPLE_N + 7) / 8; i++) {
     tagBits[i] = 0;
@@ -150,7 +163,7 @@ void measurementStart() {
 }
 
 bool measurementStartManual() {
-  if (capturing || manualCapturing) return false;
+  if (capturing || manualCapturing || ledOn) return false;
   manualIdx = 0;
   manualPhase = 0;
   manualCapturing = true;
@@ -184,11 +197,11 @@ Reading measurementLast() {
 void measurementCancel() {
   capturing = false;
   manualCapturing = false;
-  digitalWrite(PIN_MOD, LOW);
+  if (!ledOn) digitalWrite(PIN_MOD, LOW);
 }
 
 static void finish() {
-  digitalWrite(PIN_MOD, LOW);
+  if (!ledOn) digitalWrite(PIN_MOD, LOW);
   capturing = false;
 
   uint32_t sumOn = 0;

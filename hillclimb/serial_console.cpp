@@ -7,6 +7,7 @@
 #include "motor.h"
 #include "auto_climb.h"
 #include "scan.h"
+#include "recover_max.h"
 #include "telemetry.h"
 #include "control.h"
 
@@ -24,12 +25,17 @@ static void trim(char *s) {
 }
 
 static void reportManual() {
-  telemetryManual(millis(), measurementBusy(), motorManualBusy() ? motorActiveDir() : 0,
+  telemetryManual(millis(), measurementLedOn() || measurementBusy(),
+                  motorManualBusy() ? motorActiveDir() : 0,
                   motorPulseFreqHz(), motorPulseDutyPct(), motorPulseWidthUs());
 }
 
 static bool manualAllowed() {
   return sys.status == ST_IDLE || sys.status == ST_DONE;
+}
+
+static bool motionBusy() {
+  return scanActive() || recoverActive();
 }
 
 static void handle(char *cmd) {
@@ -55,24 +61,30 @@ static void handle(char *cmd) {
   } else if (strcmp(name, "STOP") == 0) {
     if (scanActive()) {
       scanStop();
+    } else if (recoverActive()) {
+      recoverStop();
     } else {
       autoClimbStop(1);
       motorStop();
       measurementCancel();
       sys.status = ST_IDLE;
     }
+    if (measurementLedOn()) {
+      measurementSetLedOn(false);
+      telemetryLed(millis(), false);
+    }
     reportManual();
     telemetryStatus();
     telemetryAck(ackText);
   } else if (strcmp(name, "START") == 0) {
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else {
       runActiveMode(1);
       telemetryAck(ackText);
     }
   } else if (strcmp(name, "SAMPLE") == 0) {
-    if (scanActive() || motorBusy() || !manualAllowed() || !measurementStartManual()) {
+    if (motionBusy() || measurementLedOn() || motorBusy() || !manualAllowed() || !measurementStartManual()) {
       telemetryErr("BUSY");
     } else {
       reportManual();
@@ -80,7 +92,7 @@ static void handle(char *cmd) {
     }
   } else if (strcmp(name, "FREQ") == 0) {
     char *arg = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else if (arg != NULL) {
       motorSetPulseConfig((float)atof(arg), motorPulseDutyPct());
@@ -95,7 +107,7 @@ static void handle(char *cmd) {
     char *a3 = strtok(NULL, " ");
     char *a4 = strtok(NULL, " ");
     char *a5 = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else if (a1 == NULL || a2 == NULL || a3 == NULL || a4 == NULL || a5 == NULL) {
       telemetryErr(ackText);
@@ -123,7 +135,7 @@ static void handle(char *cmd) {
     char *a1 = strtok(NULL, " ");
     char *a2 = strtok(NULL, " ");
     char *a3 = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else if (a1 == NULL || a2 == NULL || a3 == NULL) {
       telemetryErr(ackText);
@@ -143,7 +155,7 @@ static void handle(char *cmd) {
     }
   } else if (strcmp(name, "DUTY") == 0) {
     char *arg = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else if (arg != NULL) {
       motorSetPulseConfig(motorPulseFreqHz(), (uint8_t)atoi(arg));
@@ -154,7 +166,7 @@ static void handle(char *cmd) {
     }
   } else if (strcmp(name, "WIDTH") == 0) {
     char *arg = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else if (arg != NULL) {
       motorSetPulseWidthUs((uint32_t)strtoul(arg, NULL, 10));
@@ -187,9 +199,75 @@ static void handle(char *cmd) {
     } else {
       telemetryErr(ackText);
     }
+  } else if (strcmp(name, "LED") == 0) {
+    char *arg = strtok(NULL, " ");
+    if (arg == NULL) {
+      Serial.print(F("ACK,LED,"));
+      Serial.println(measurementLedOn() ? F("ON") : F("OFF"));
+    } else if (strcmp(arg, "ON") == 0) {
+      if (motionBusy() || !manualAllowed() || measurementBusy() || motorBusy() ||
+          !measurementSetLedOn(true)) {
+        telemetryErr("BUSY");
+      } else {
+        telemetryLed(millis(), true);
+        reportManual();
+        telemetryAck(ackText);
+      }
+    } else if (strcmp(arg, "OFF") == 0) {
+      bool ledWasOn = measurementLedOn();
+      measurementSetLedOn(false);
+      if (ledWasOn) telemetryLed(millis(), false);
+      reportManual();
+      telemetryAck(ackText);
+    } else {
+      telemetryErr(ackText);
+    }
+  } else if (strcmp(name, "RECOVER") == 0) {
+    char *arg = strtok(NULL, " ");
+    if (arg != NULL && strcmp(arg, "START") == 0) {
+      char *a1 = strtok(NULL, " ");
+      char *a2 = strtok(NULL, " ");
+      char *a3 = strtok(NULL, " ");
+      char *a4 = strtok(NULL, " ");
+      char *a5 = strtok(NULL, " ");
+      if (a1 == NULL || a2 == NULL || a3 == NULL) {
+        telemetryErr(ackText);
+      } else {
+        float targetMv = (float)atof(a1);
+        float gain = (float)atof(a2);
+        uint32_t baseUs = (uint32_t)strtoul(a3, NULL, 10);
+        float tolMv = a4 != NULL ? (float)atof(a4) : 5.0f;
+        uint16_t maxSteps = a5 != NULL ? (uint16_t)strtoul(a5, NULL, 10) : 120;
+        bool ledWasOn = measurementLedOn();
+        if (!recoverStart(targetMv, gain, baseUs, tolMv, maxSteps)) {
+          telemetryErr("BUSY");
+        } else {
+          if (ledWasOn) telemetryLed(millis(), false);
+          reportManual();
+          telemetryAck(ackText);
+        }
+      }
+    } else if (arg != NULL && strcmp(arg, "STOP") == 0) {
+      if (!recoverStop()) {
+        telemetryErr("OFF");
+      } else {
+        telemetryAck(ackText);
+      }
+    } else if (arg == NULL) {
+      Serial.print(F("ACK,RECOVER,"));
+      Serial.print(recoverActive() ? F("ACTIVE") : F("IDLE"));
+      Serial.print(F(","));
+      Serial.print(recoverId());
+      Serial.print(F(","));
+      Serial.print(recoverStepCount());
+      Serial.print(F(","));
+      Serial.println(recoverPulseUs());
+    } else {
+      telemetryErr(ackText);
+    }
   } else if (strcmp(name, "MOTOR") == 0) {
     char *arg = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy() || measurementLedOn()) {
       telemetryErr("BUSY");
     } else if (arg != NULL && strcmp(arg, "OFF") == 0) {
       motorStop();
@@ -211,12 +289,15 @@ static void handle(char *cmd) {
     telemetryAck(ackText);
   } else if (strcmp(name, "MODE") == 0) {
     char *arg = strtok(NULL, " ");
-    if (scanActive()) {
+    if (motionBusy()) {
       telemetryErr("BUSY");
     } else if (arg == NULL) {
       Serial.print(F("ACK,MODE,"));
       Serial.println(sys.mode == MODE_HILL ? F("HILL") : F("SAMPLE"));
     } else if (strcmp(arg, "SAMPLE") == 0 || strcmp(arg, "HILL") == 0) {
+      bool ledWasOn = measurementLedOn();
+      measurementSetLedOn(false);
+      if (ledWasOn) telemetryLed(millis(), false);
       autoClimbStop(3);
       motorStop();
       measurementCancel();

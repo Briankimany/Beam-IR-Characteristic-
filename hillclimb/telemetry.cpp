@@ -15,8 +15,9 @@ static const __FlashStringHelper *statusName() {
     case ST_SEEKING:  return F("SEEKING");
     case ST_CLIMBING: return F("CLIMBING");
     case ST_DONE:     return F("DONE");
-    case ST_SCANNING: return F("SCANNING");
-    default:          return F("IDLE");
+    case ST_SCANNING:   return F("SCANNING");
+    case ST_RECOVERING: return F("RECOVERING");
+    default:            return F("IDLE");
   }
 }
 
@@ -202,6 +203,64 @@ void telemetryScanEnd(unsigned long ms, uint16_t scanId, uint8_t reason, uint32_
   Serial.println(sampleCount);
 }
 
+void telemetryLed(unsigned long ms, bool on) {
+  Serial.print(F("EV,LED,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.println(on ? 1 : 0);
+}
+
+void telemetryRecoverStart(unsigned long ms, uint16_t recoverId, float targetMv, float gain, uint32_t baseUs, float tolMv, uint16_t maxSteps) {
+  Serial.print(F("EV,RECOVER_START,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(recoverId);
+  Serial.print(F(","));
+  Serial.print((long)(targetMv + 0.5f));
+  Serial.print(F(","));
+  Serial.print(gain, 2);
+  Serial.print(F(","));
+  Serial.print(baseUs);
+  Serial.print(F(","));
+  Serial.print((long)(tolMv + 0.5f));
+  Serial.print(F(","));
+  Serial.println(maxSteps);
+}
+
+void telemetryRecoverStep(unsigned long ms, uint16_t recoverId, uint16_t step, int dir, uint32_t pulseUs, unsigned long captureId, long diffMv, long errorMv) {
+  Serial.print(F("EV,RECOVER_STEP,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(recoverId);
+  Serial.print(F(","));
+  Serial.print(step);
+  Serial.print(F(","));
+  Serial.print(dir);
+  Serial.print(F(","));
+  Serial.print(pulseUs);
+  Serial.print(F(","));
+  Serial.print(captureId);
+  Serial.print(F(","));
+  Serial.print(diffMv);
+  Serial.print(F(","));
+  Serial.println(errorMv);
+}
+
+void telemetryRecoverEnd(unsigned long ms, uint16_t recoverId, uint8_t reason, uint16_t steps, unsigned long captureId, float diffV) {
+  Serial.print(F("EV,RECOVER_END,"));
+  Serial.print(ms);
+  Serial.print(F(","));
+  Serial.print(recoverId);
+  Serial.print(F(","));
+  Serial.print((unsigned int)reason);
+  Serial.print(F(","));
+  Serial.print(steps);
+  Serial.print(F(","));
+  Serial.print(captureId);
+  Serial.print(F(","));
+  Serial.println(toMv(diffV));
+}
+
 void telemetryBest(unsigned long ms, float bestV, long bestPosUs, long posUs) {
   Serial.print(F("EV,BEST,"));
   Serial.print(ms);
@@ -259,5 +318,5 @@ void telemetryErr(const char *cmd) {
 }
 
 void telemetryHelp() {
-  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;SCFG <R> <C> <X> <Fdem> <Nsamp>;ACFG <samples> <seekRuns> <seekUs>;SCAN START;SCAN STOP;SCAN;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
+  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;SCFG <R> <C> <X> <Fdem> <Nsamp>;ACFG <samples> <seekRuns> <seekUs>;SCAN START;SCAN STOP;SCAN;LED ON;LED OFF;LED;RECOVER START <targetMv> <gain> <baseUs> [tolMv] [maxSteps];RECOVER STOP;RECOVER;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
 }

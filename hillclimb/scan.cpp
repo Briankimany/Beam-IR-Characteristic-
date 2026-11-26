@@ -4,6 +4,7 @@
 #include "measurement.h"
 #include "motor.h"
 #include "auto_climb.h"
+#include "recover_max.h"
 #include "telemetry.h"
 
 enum ScanState {
@@ -49,9 +50,11 @@ void scanInit() {
 }
 
 bool scanStart() {
-  if (st != SCAN_ST_IDLE || motorBusy() || measurementBusy()) return false;
+  if (st != SCAN_ST_IDLE || motorBusy() || measurementBusy() || measurementLedOn()) return false;
+  if (recoverActive()) return false;
 
   autoClimbStop(3);
+  recoverAbort();
   motorStop();
   measurementCancel();
 
