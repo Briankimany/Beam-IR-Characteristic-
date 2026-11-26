@@ -21,6 +21,15 @@ store = SessionStore()
 manager = SerialManager()
 
 
+@app.after_request
+def apply_cache_headers(response: Response) -> Response:
+    if request.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "public, max-age=3600"
+    elif request.path == "/" or request.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def pump_serial() -> None:
     while True:
         line = manager.get_line(0.2)
