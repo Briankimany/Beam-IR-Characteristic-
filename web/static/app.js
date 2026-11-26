@@ -53,7 +53,6 @@ const els = {
   scanSummary: document.getElementById("scanSummary"),
   scanDiffChart: document.getElementById("scanDiffChart"),
   scanVoltageChart: document.getElementById("scanVoltageChart"),
-  scanPulseChart: document.getElementById("scanPulseChart"),
   scanSampleBody: document.getElementById("scanSampleBody"),
   modState: document.getElementById("modState"),
   pulseState: document.getElementById("pulseState"),
@@ -118,31 +117,28 @@ function scanNumber(value, fallback) {
   return Number.isFinite(number) ? number : fallback;
 }
 
-function scanPlotLayout(title, yTitle) {
-  return {
+function scanPlotLayout(title, yTitle, xTitle, extra) {
+  const layout = {
     title: { text: title, font: { size: 12 } },
     paper_bgcolor: "#111827",
     plot_bgcolor: "#0d1117",
     font: { color: "#9fb3c8", family: "monospace", size: 10 },
     margin: { l: 55, r: 18, t: 35, b: 45 },
-    xaxis: { title: "time (s)", gridcolor: "#1f2937", zerolinecolor: "#34415a" },
+    xaxis: { title: xTitle, gridcolor: "#1f2937", zerolinecolor: "#34415a" },
     yaxis: { title: yTitle, gridcolor: "#1f2937", zerolinecolor: "#34415a" },
     legend: { orientation: "h", y: 1.18, x: 0 },
     hovermode: "closest",
   };
+  return extra ? Object.assign(layout, extra) : layout;
 }
 
-function plotlyLines(element, traces, title, yTitle) {
+function plotlyLines(element, traces, title, yTitle, xTitle, extra) {
   if (!element) return;
   if (!window.Plotly) {
     element.textContent = "Plotly.js unavailable";
     return;
   }
-  window.Plotly.react(element, traces, scanPlotLayout(title, yTitle), plotlyConfig);
-}
-
-function scanPhaseSamples(samples, phase) {
-  return samples.filter((sample) => sample.phase === phase);
+  window.Plotly.react(element, traces, scanPlotLayout(title, yTitle, xTitle, extra), plotlyConfig);
 }
 
 function scanTrace(samples, key, name, color, dash, unit) {
@@ -161,22 +157,36 @@ function scanTrace(samples, key, name, color, dash, unit) {
   };
 }
 
-function scanTopTrace(samples) {
-  const topValue = scanDataset.top_mark_ms !== null ? Number(scanDataset.top_mark_ms) : Number(scanTopMs);
-  const startValue = Number(scanDataset.started_ms);
-  if (!Number.isFinite(topValue) || !Number.isFinite(startValue)) return null;
-  const time = Math.max(0, (topValue - startValue) / 1000);
-  const values = samples.map((sample) => scanNumber(sample.diff_mv, 0));
-  const low = values.length ? Math.min(...values) : 0;
-  const high = values.length ? Math.max(...values) : 1;
+function scanPairDeltas(samples) {
+  const byCycle = new Map();
+  for (const sample of samples) {
+    const cycle = scanNumber(sample.cycle_index, -1);
+    if (cycle < 0) continue;
+    if (!byCycle.has(cycle)) byCycle.set(cycle, {});
+    byCycle.get(cycle)[sample.phase] = scanNumber(sample.diff_mv, 0);
+  }
+  const pairs = [];
+  for (const [cycle, phases] of [...byCycle.entries()].sort((a, b) => a[0] - b[0])) {
+    if (!Number.isFinite(phases.UP) || !Number.isFinite(phases.DOWN)) continue;
+    pairs.push({ cycle, delta: phases.DOWN - phases.UP });
+  }
+  return pairs;
+}
+
+function scanDiffTrace(samples) {
   return {
-    x: [time, time],
-    y: [low - 1, high + 1],
+    x: samples.map((sample) => scanNumber(sample.time_ms, 0) / 1000),
+    y: samples.map((sample) => scanNumber(sample.diff_mv, 0)),
+    text: samples.map((sample) => sample.phase || ""),
     type: "scatter",
-    mode: "lines",
-    name: "TOP",
-    line: { color: "#f2cc60", width: 2, dash: "dash" },
-    hovertemplate: "TOP<extra></extra>",
+    mode: "lines+markers",
+    name: "DIFF",
+    line: { color: "#d2a8ff", width: 2 },
+    marker: {
+      color: samples.map((sample) => (sample.phase === "UP" ? "#56d364" : "#f85149")),
+      size: 4,
+    },
+    hovertemplate: "DIFF<br>%{x:.3f} s<br>%{y:.1f} mV<br>%{text}<extra></extra>",
   };
 }
 
@@ -185,16 +195,25 @@ function renderScanSummary(samples, analysis) {
   const values = samples.map((sample) => scanNumber(sample.diff_mv, 0));
   const peak = analysis ? scanNumber(analysis.max_mv, 0) : (values.length ? Math.max(...values) : 0);
   const low = analysis ? scanNumber(analysis.min_mv, 0) : (values.length ? Math.min(...values) : 0);
-  const net = analysis ? scanNumber(analysis.net_mv, 0) : (values.length ? values[values.length - 1] - values[0] : 0);
   const cycles = analysis ? scanNumber(analysis.cycle_count, 0) : Math.ceil(samples.length / 2);
   const count = analysis ? scanNumber(analysis.sample_count, samples.length) : samples.length;
   const pulse = scanNumber(scanDataset.pulse_width_us, 0);
+  const pairs = scanPairDeltas(samples);
+  const meanBias = pairs.length ? pairs.reduce((sum, pair) => sum + pair.delta, 0) / pairs.length : 0;
+  const positiveBias = pairs.filter((pair) => pair.delta > 0).length;
   let top = "not set";
-  if (scanDataset.top_mark_ms !== null || scanTopMs !== null) {
-    const marked = scanNumber(scanDataset.top_mark_ms, scanNumber(scanTopMs, 0));
+  const markedValue = scanDataset.top_mark_ms !== null && scanDataset.top_mark_ms !== undefined
+    ? scanDataset.top_mark_ms : scanTopMs;
+  if (markedValue !== null && markedValue !== undefined) {
+    const marked = Number(markedValue);
     const start = Number(scanDataset.started_ms);
-    if (Number.isFinite(start)) top = ((marked - start) / 1000).toFixed(2) + " s";
-    else top = "marked";
+    if (marked > 1e12) top = "marked";
+    else if (!Number.isFinite(start)) top = "marked";
+    else {
+      const delta = marked - start;
+      if (delta < 0) top = "before " + Math.abs(delta / 1000).toFixed(2) + " s";
+      else top = (delta / 1000).toFixed(2) + " s";
+    }
   }
   const rows = [
     ["STATE", scanRunning ? "SCANNING" : "IDLE"],
@@ -205,7 +224,7 @@ function renderScanSummary(samples, analysis) {
     ["DURATION", (scanNumber(scanDataset.duration_ms, 0) / 1000).toFixed(2) + " s"],
     ["PEAK", formatV(peak)],
     ["MIN", formatV(low)],
-    ["NET", formatV(net)],
+    ["AVG BIAS", meanBias.toFixed(1) + " mV (" + positiveBias + "/" + pairs.length + ")"],
     ["TOP", top],
   ];
   els.scanSummary.innerHTML = "";
@@ -257,23 +276,14 @@ function updateScanControls() {
 function renderScan(data) {
   if (data) scanDataset = data;
   const samples = Array.isArray(scanDataset.samples) ? scanDataset.samples : [];
-  const up = scanPhaseSamples(samples, "UP");
-  const down = scanPhaseSamples(samples, "DOWN");
-  const diffTraces = [
-    scanTrace(up, "diff_mv", "UP", "#56d364"),
-    scanTrace(down, "diff_mv", "DOWN", "#f85149"),
-  ];
-  const topTrace = scanTopTrace(samples);
-  if (topTrace) diffTraces.push(topTrace);
-  plotlyLines(els.scanDiffChart, diffTraces, "Differential voltage by phase", "mV");
+
   plotlyLines(els.scanVoltageChart, [
     scanTrace(samples, "on_mv", "ON", "#56d364"),
     scanTrace(samples, "off_mv", "OFF", "#58a6ff"),
-  ], "ON / OFF voltage", "mV");
-  plotlyLines(els.scanPulseChart, [
-    scanTrace(up, "pulse_us", "UP", "#56d364", "dot", "us"),
-    scanTrace(down, "pulse_us", "DOWN", "#f85149", "dot", "us"),
-  ], "ACFG pulse width by phase", "us");
+  ], "ON / OFF voltage", "mV", "time (s)");
+
+  plotlyLines(els.scanDiffChart, [scanDiffTrace(samples)], "Differential voltage", "mV", "time (s)");
+
   renderScanSummary(samples, scanDataset.analysis);
   renderScanSamples(samples);
   updateScanControls();

@@ -197,7 +197,9 @@ def annotation() -> Response:
             return jsonify({"ok": False, "error": "note required"}), 400
         raw = f"NOTE,{text}"
     elif kind == "SCAN_TOP":
-        raw = f"SCAN_TOP,{int(time.time() * 1000)}"
+        epoch_ms = int(time.time() * 1000)
+        firmware_ms = store.firmware_clock_ms()
+        raw = f"SCAN_TOP,{firmware_ms if firmware_ms is not None else epoch_ms}"
     else:
         return jsonify({"ok": False, "error": "invalid annotation type"}), 400
 

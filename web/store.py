@@ -4,6 +4,7 @@ import csv
 import json
 import queue
 import threading
+import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -205,7 +206,7 @@ class SessionStore:
                 "axis": "vertical",
                 "pulse_width_us": _as_int(record.get("pulse_us")),
                 "top_set_manually": self._state["scan_top_ms"] is not None,
-                "top_mark_ms": self._state["scan_top_ms"],
+                "top_mark_ms": record.get("top_ms") if record.get("top_ms") is not None else self._state["scan_top_ms"],
                 "started_ms": start_ms,
                 "ended_ms": end_ms,
                 "duration_ms": duration_ms,
@@ -274,6 +275,22 @@ class SessionStore:
             return list(value)
         return value
 
+    def _firmware_clock_offset_ms(self) -> float | None:
+        candidates = [event for event in self._history
+                      if event.get("type") != "SCAN_TOP" and event.get("epoch")
+                      and "ms" in event.get("fields", {})]
+        if not candidates:
+            return None
+        latest = max(candidates, key=lambda event: float(event["epoch"]))
+        return float(latest["epoch"]) * 1000.0 - _as_int(latest["fields"]["ms"])
+
+    def firmware_clock_ms(self) -> int | None:
+        with self._lock:
+            offset = self._firmware_clock_offset_ms()
+            if offset is None:
+                return None
+            return round(time.time() * 1000.0 - offset)
+
     def _update_state(self, event: dict[str, Any]) -> None:
         fields = event["fields"]
         kind = event["kind"]
@@ -299,8 +316,19 @@ class SessionStore:
             elif event_type == "NOTE":
                 self._state["last_note"] = fields.get("text", "")
             elif event_type == "SCAN_TOP":
-                self._state["scan_top_ms"] = _as_int(fields.get("ms"))
-                self._state["scan"]["top_mark_ms"] = self._state["scan_top_ms"]
+                top_ms = _as_int(fields.get("ms"))
+                if top_ms > 1_000_000_000_000:
+                    offset = self._firmware_clock_offset_ms()
+                    if offset is not None:
+                        top_ms = round(float(event["epoch"]) * 1000.0 - offset)
+                        fields["ms"] = top_ms
+                        fields["raw"] = f"SCAN_TOP,{top_ms}"
+                        event["raw"] = f"SCAN_TOP,{top_ms}"
+                self._state["scan_top_ms"] = top_ms
+                self._state["scan"]["top_mark_ms"] = top_ms
+                current_scan_id = _as_int(self._state["scan"].get("id"))
+                if current_scan_id and current_scan_id in self._scans and self._state["scan"].get("active"):
+                    self._scans[current_scan_id]["top_ms"] = top_ms
 
         elif event_type == "MODE":
             self._state["mode_id"] = fields.get("mode_id", 0)
@@ -369,6 +397,7 @@ class SessionStore:
                 "id": scan_id,
                 "start_ms": _as_int(fields.get("ms")),
                 "pulse_us": _as_int(fields.get("pulse_us")),
+                "top_ms": self._state["scan_top_ms"],
                 "samples": [],
                 "end_ms": None,
                 "reason": None,

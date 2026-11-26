@@ -286,22 +286,17 @@
           <button id="markTop">Mark top</button>
         </div>
         <div id="scanSummary" class="summary"></div>
-        <p class="hint">D6 / B is UP and LEFT. D5 / A is DOWN and RIGHT. Pulse width comes from ACFG and stays fixed.</p>
-      </section>
-
-      <section class="panel scan-chart scan-diff">
-        <div class="panel-head"><h2>Differential voltage</h2><span class="muted">UP then DOWN samples</span></div>
-        <div id="scanDiffChart" class="plot"></div>
+        <p class="hint">D6 / B is UP and LEFT. D5 / A is DOWN and RIGHT. Pulse width is fixed from ACFG and shown above.</p>
       </section>
 
       <section class="panel scan-chart scan-voltage">
-        <div class="panel-head"><h2>ON / OFF voltage</h2></div>
+        <div class="panel-head"><h2>ON / OFF voltage</h2><span class="muted">primary trace</span></div>
         <div id="scanVoltageChart" class="plot"></div>
       </section>
 
-      <section class="panel scan-chart scan-pulse">
-        <div class="panel-head"><h2>Pulse width</h2></div>
-        <div id="scanPulseChart" class="plot"></div>
+      <section class="panel scan-chart scan-diff">
+        <div class="panel-head"><h2>Differential voltage</h2><span class="muted">green UP / red DOWN</span></div>
+        <div id="scanDiffChart" class="plot"></div>
       </section>
 
       <section class="panel scan-samples">

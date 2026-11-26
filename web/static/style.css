@@ -485,19 +485,18 @@ td:last-child { word-break: break-all; color: #8b949e; }
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: minmax(260px, 1fr) 220px 240px;
+  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-rows: minmax(280px, 1.15fr) minmax(220px, 1fr) 240px;
   grid-template-areas:
-    "controls diff diff"
-    "controls voltage pulse"
-    "samples samples samples";
+    "controls voltage"
+    "controls diff"
+    "samples samples";
   gap: 12px;
 }
 
 .scan-controls { grid-area: controls; overflow: auto; }
 .scan-diff { grid-area: diff; }
 .scan-voltage { grid-area: voltage; }
-.scan-pulse { grid-area: pulse; }
 .scan-samples { grid-area: samples; min-height: 0; display: flex; flex-direction: column; }
 .scan-table-wrap { flex: 1; overflow: auto; }
 .scan-chart { min-height: 0; display: flex; flex-direction: column; }
@@ -509,11 +508,10 @@ td:last-child { word-break: break-all; color: #8b949e; }
   .analysis-grid { grid-template-columns: minmax(0, 1fr) 260px; }
   .scan-grid {
     grid-template-columns: 280px minmax(0, 1fr);
-    grid-template-rows: minmax(260px, 1fr) 220px 220px 240px;
+    grid-template-rows: minmax(280px, 1fr) 220px 240px;
     grid-template-areas:
-      "controls diff"
       "controls voltage"
-      "controls pulse"
+      "controls diff"
       "samples samples";
   }
 }
@@ -541,12 +539,11 @@ td:last-child { word-break: break-all; color: #8b949e; }
   .analysis-control { min-height: 220px; }
   .scan-grid {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto 260px 220px 220px 240px;
+    grid-template-rows: auto 280px 220px 240px;
     grid-template-areas:
       "controls"
-      "diff"
       "voltage"
-      "pulse"
+      "diff"
       "samples";
     overflow: auto;
   }
