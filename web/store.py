@@ -83,6 +83,11 @@ class SessionStore:
                 "id": 0,
                 "pulse_us": 0,
                 "phase": None,
+                "pass": "",
+                "pass_id": 0,
+                "mode": "LEGACY",
+                "mode_id": 0,
+                "pass_steps": 0,
                 "cycle_index": 0,
                 "sample_count": 0,
             },
@@ -101,6 +106,8 @@ class SessionStore:
                 "base_us": 0,
                 "tol_mv": 0,
                 "max_steps": 0,
+                "noise_samples": 0,
+                "overshoot_count": 0,
                 "reason": None,
                 "reason_name": None,
                 "diff_mv": 0,
@@ -209,6 +216,8 @@ class SessionStore:
                     "cycle_index": _as_int(sample.get("cycle_index")),
                     "phase": sample.get("phase", "UNKNOWN"),
                     "phase_id": _as_int(sample.get("phase_id")),
+                    "pass": sample.get("pass_name", ""),
+                    "pass_id": _as_int(sample.get("pass_id")),
                     "pulse_direction": _as_int(sample.get("dir")),
                     "pulse_us": _as_int(sample.get("pulse_us")),
                     "capture_id": _as_int(sample.get("capture_id")),
@@ -225,6 +234,9 @@ class SessionStore:
                 "scan_id": value,
                 "axis": "vertical",
                 "pulse_width_us": _as_int(record.get("pulse_us")),
+                "mode_id": _as_int(record.get("mode_id")),
+                "mode": record.get("mode", "LEGACY"),
+                "pass_steps": _as_int(record.get("pass_steps")),
                 "top_set_manually": self._state["scan_top_ms"] is not None,
                 "top_mark_ms": record.get("top_ms") if record.get("top_ms") is not None else self._state["scan_top_ms"],
                 "started_ms": start_ms,
@@ -279,6 +291,7 @@ class SessionStore:
                     "capture_id": _as_int(sample.get("capture_id")),
                     "diff_mv": _as_int(sample.get("diff_mv")),
                     "error_mv": _as_int(sample.get("error_mv")),
+                    "overshoot_count": _as_int(sample.get("overshoot_count")),
                 })
             end_ms = record.get("end_ms")
             last_ms = _as_int(end_ms) if end_ms is not None else (
@@ -295,6 +308,8 @@ class SessionStore:
                 "base_us": _as_int(record.get("base_us")),
                 "tol_mv": _as_int(record.get("tol_mv")),
                 "max_steps": _as_int(record.get("max_steps")),
+                "noise_samples": _as_int(record.get("noise_samples")),
+                "overshoot_count": _as_int(record.get("overshoot_count")),
                 "reason": record.get("reason"),
                 "reason_name": record.get("reason_name"),
                 "sample_count": len(samples),
@@ -486,6 +501,9 @@ class SessionStore:
                 "id": scan_id,
                 "start_ms": _as_int(fields.get("ms")),
                 "pulse_us": _as_int(fields.get("pulse_us")),
+                "mode_id": _as_int(fields.get("mode_id")),
+                "mode": fields.get("mode", "LEGACY"),
+                "pass_steps": _as_int(fields.get("pass_steps")),
                 "top_ms": self._state["scan_top_ms"],
                 "samples": [],
                 "end_ms": None,
@@ -500,6 +518,11 @@ class SessionStore:
                 "id": scan_id,
                 "pulse_us": _as_int(fields.get("pulse_us")),
                 "phase": None,
+                "pass": "",
+                "pass_id": 0,
+                "mode": fields.get("mode", "LEGACY"),
+                "mode_id": _as_int(fields.get("mode_id")),
+                "pass_steps": _as_int(fields.get("pass_steps")),
                 "cycle_index": 0,
                 "sample_count": 0,
                 "top_mark_ms": self._state["scan_top_ms"],
@@ -511,6 +534,9 @@ class SessionStore:
                 "id": scan_id,
                 "start_ms": 0,
                 "pulse_us": _as_int(fields.get("pulse_us")),
+                "mode_id": 0,
+                "mode": "LEGACY",
+                "pass_steps": 0,
                 "samples": [],
                 "end_ms": None,
                 "reason": None,
@@ -525,6 +551,8 @@ class SessionStore:
             scan_state["id"] = scan_id
             scan_state["pulse_us"] = _as_int(fields.get("pulse_us"))
             scan_state["phase"] = fields.get("phase")
+            scan_state["pass"] = fields.get("pass_name", "")
+            scan_state["pass_id"] = _as_int(fields.get("pass_id"))
             scan_state["cycle_index"] = _as_int(fields.get("cycle_index"))
             scan_state["sample_count"] = len(record["samples"])
 
@@ -534,6 +562,9 @@ class SessionStore:
                 "id": scan_id,
                 "start_ms": 0,
                 "pulse_us": 0,
+                "mode_id": 0,
+                "mode": "LEGACY",
+                "pass_steps": 0,
                 "samples": [],
                 "end_ms": None,
                 "reason": None,
@@ -556,6 +587,8 @@ class SessionStore:
                 "base_us": _as_int(fields.get("base_us")),
                 "tol_mv": _as_int(fields.get("tol_mv")),
                 "max_steps": _as_int(fields.get("max_steps")),
+                "noise_samples": _as_int(fields.get("noise_samples")),
+                "overshoot_count": 0,
                 "samples": [],
                 "end_ms": None,
                 "reason": None,
@@ -574,6 +607,8 @@ class SessionStore:
                 "base_us": _as_int(fields.get("base_us")),
                 "tol_mv": _as_int(fields.get("tol_mv")),
                 "max_steps": _as_int(fields.get("max_steps")),
+                "noise_samples": _as_int(fields.get("noise_samples")),
+                "overshoot_count": 0,
                 "reason": None,
                 "reason_name": None,
                 "diff_mv": 0,
@@ -589,12 +624,15 @@ class SessionStore:
                 "base_us": 0,
                 "tol_mv": 0,
                 "max_steps": 0,
+                "noise_samples": 0,
+                "overshoot_count": 0,
                 "samples": [],
                 "end_ms": None,
                 "reason": None,
                 "reason_name": None,
             })
             record["samples"].append(dict(fields))
+            record["overshoot_count"] = _as_int(fields.get("overshoot_count"))
             self._state["last_recover_step"] = dict(fields)
             recover_state = self._state["recover"]
             recover_state["active"] = True
@@ -602,6 +640,7 @@ class SessionStore:
             recover_state["pulse_us"] = _as_int(fields.get("pulse_us"))
             recover_state["step_count"] = len(record["samples"])
             recover_state["diff_mv"] = _as_int(fields.get("diff_mv"))
+            recover_state["overshoot_count"] = _as_int(fields.get("overshoot_count"))
 
         elif event_type == "RECOVER_END":
             recover_id = _as_int(fields.get("recover_id"))
@@ -613,6 +652,8 @@ class SessionStore:
                 "base_us": 0,
                 "tol_mv": 0,
                 "max_steps": 0,
+                "noise_samples": 0,
+                "overshoot_count": 0,
                 "samples": [],
                 "end_ms": None,
                 "reason": None,
@@ -621,12 +662,14 @@ class SessionStore:
             record["end_ms"] = _as_int(fields.get("ms"))
             record["reason"] = _as_int(fields.get("reason"))
             record["reason_name"] = fields.get("reason_name")
+            record["overshoot_count"] = _as_int(fields.get("overshoot_count"))
             self._state["last_recover_end"] = dict(fields)
             self._state["recover"]["active"] = False
             self._state["recover"]["step_count"] = _as_int(fields.get("step_count"))
             self._state["recover"]["reason"] = _as_int(fields.get("reason"))
             self._state["recover"]["reason_name"] = fields.get("reason_name")
             self._state["recover"]["diff_mv"] = _as_int(fields.get("diff_mv"))
+            self._state["recover"]["overshoot_count"] = _as_int(fields.get("overshoot_count"))
 
         elif kind == "command":
             self._state["last_command"] = fields.get("cmd")

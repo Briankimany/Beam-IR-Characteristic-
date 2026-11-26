@@ -260,6 +260,9 @@ def scans() -> Response:
             "sample_count": data["sample_count"],
             "pulse_width_us": data["pulse_width_us"],
             "duration_ms": data["duration_ms"],
+            "mode_id": data["mode_id"],
+            "mode": data["mode"],
+            "pass_steps": data["pass_steps"],
         })
     return jsonify({"scans": rows})
 
@@ -304,6 +307,8 @@ def recoveries() -> Response:
             "target_mv": data["target_mv"],
             "gain": data["gain"],
             "base_us": data["base_us"],
+            "noise_samples": data["noise_samples"],
+            "overshoot_count": data["overshoot_count"],
         })
     return jsonify({"recoveries": rows})
 

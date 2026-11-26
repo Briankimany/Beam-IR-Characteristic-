@@ -22,7 +22,14 @@ static float gain;
 static uint32_t baseUs;
 static uint32_t stepUs;
 static float bestV;
-static uint8_t stallCount;
+static float prevDiffV;
+static bool hasSample;
+static uint8_t downTrendCount;
+static uint8_t noiseSamples;
+static uint16_t overshootCount;
+static int currentDir;
+static uint32_t climbUs;
+static uint32_t descentUs;
 static unsigned long startedMs;
 static bool stopRequested;
 
@@ -33,12 +40,13 @@ static uint32_t clampUs(float value) {
 }
 
 static void pulseMotor() {
-  motorPulse(SCAN_UP_DIR, stepUs);
-  telemetryPulse(millis(), SCAN_UP_DIR, stepUs, STAGE_RECOVER_UP);
+  uint8_t stage = currentDir == SCAN_UP_DIR ? STAGE_RECOVER_UP : STAGE_RECOVER_DOWN;
+  motorPulse(currentDir, stepUs);
+  telemetryPulse(millis(), currentDir, stepUs, stage);
 }
 
 static void finish(uint8_t reason) {
-  telemetryRecoverEnd(millis(), recoverSequence, reason, stepIndex, sys.captureId, sys.last.diffV);
+  telemetryRecoverEnd(millis(), recoverSequence, reason, stepIndex, sys.captureId, sys.last.diffV, overshootCount);
   motorStop();
   measurementCancel();
   st = REC_ST_IDLE;
@@ -57,15 +65,23 @@ void recoverInit() {
   baseUs = 0;
   stepUs = 0;
   bestV = -1.0f;
-  stallCount = 0;
+  prevDiffV = 0.0f;
+  hasSample = false;
+  downTrendCount = 0;
+  noiseSamples = RECOVER_NOISE_SAMPLES_N;
+  overshootCount = 0;
+  currentDir = SCAN_UP_DIR;
+  climbUs = 0;
+  descentUs = 0;
   startedMs = 0;
   stopRequested = false;
 }
 
-bool recoverStart(float targetMv, float gainValue, uint32_t pulseUs, float tolMv, uint16_t steps) {
+bool recoverStart(float targetMv, float gainValue, uint32_t pulseUs, float tolMv, uint16_t steps, uint8_t samples) {
   if (st != REC_ST_IDLE || motorBusy() || measurementBusy() || measurementLedOn()) return false;
   if (sys.status != ST_IDLE && sys.status != ST_DONE) return false;
   if (targetMv <= 0.0f || gainValue <= 0.0f || steps == 0) return false;
+  if (samples < 1 || samples > RECOVER_NOISE_SAMPLES_MAX) return false;
 
   measurementSetLedOn(false);
   recoverSequence++;
@@ -73,16 +89,23 @@ bool recoverStart(float targetMv, float gainValue, uint32_t pulseUs, float tolMv
   toleranceV = tolMv > 0.0f ? tolMv / 1000.0f : 0.005f;
   gain = gainValue;
   baseUs = clampUs((float)pulseUs);
-  stepUs = clampUs((float)baseUs * gain);
+  climbUs = clampUs((float)baseUs * gain);
+  descentUs = clampUs((float)climbUs / RECOVER_DESCENT_DIVISOR);
+  stepUs = climbUs;
   stepIndex = 0;
   maxSteps = steps;
+  noiseSamples = samples;
   bestV = -1.0f;
-  stallCount = 0;
+  prevDiffV = 0.0f;
+  hasSample = false;
+  downTrendCount = 0;
+  overshootCount = 0;
+  currentDir = SCAN_UP_DIR;
   startedMs = millis();
   stopRequested = false;
   st = REC_ST_PULSE;
   sys.status = ST_RECOVERING;
-  telemetryRecoverStart(startedMs, recoverSequence, targetMv, gain, baseUs, toleranceV * 1000.0f, maxSteps);
+  telemetryRecoverStart(startedMs, recoverSequence, targetMv, gain, baseUs, toleranceV * 1000.0f, maxSteps, noiseSamples);
   telemetryStatus();
   return true;
 }
@@ -121,7 +144,13 @@ void recoverService() {
 
     case REC_ST_PULSE:
       if (!motorBusy()) {
-        stepUs = clampUs((float)baseUs * gain);
+        if (currentDir == SCAN_UP_DIR) {
+          climbUs = clampUs((float)baseUs * gain);
+          stepUs = climbUs;
+        } else {
+          descentUs = climbUs > 0 ? clampUs((float)climbUs / RECOVER_DESCENT_DIVISOR) : descentUs;
+          stepUs = descentUs;
+        }
         pulseMotor();
         st = REC_ST_WAIT;
       }
@@ -140,22 +169,38 @@ void recoverService() {
         long diffMv = (long)(sys.last.diffV * 1000.0f);
         long errorMv = (long)((targetV - sys.last.diffV) * 1000.0f);
         stepIndex++;
-        telemetryRecoverStep(millis(), recoverSequence, stepIndex, SCAN_UP_DIR, stepUs,
-                             captureId, diffMv, errorMv);
+        telemetryRecoverStep(millis(), recoverSequence, stepIndex, currentDir, stepUs,
+                             captureId, diffMv, errorMv, overshootCount);
 
-        if (sys.last.valid && sys.last.diffV > bestV) {
-          bestV = sys.last.diffV;
-          stallCount = 0;
+        if (sys.last.valid) {
+          if (sys.last.diffV > bestV) bestV = sys.last.diffV;
+          if (hasSample && sys.last.diffV < prevDiffV) downTrendCount++;
+          else downTrendCount = 0;
+          prevDiffV = sys.last.diffV;
+          hasSample = true;
         } else {
-          stallCount++;
+          downTrendCount = 0;
+          hasSample = false;
         }
 
         if (stopRequested) finish(RECOVER_STOPPED);
         else if (sys.last.valid && sys.last.diffV >= targetV - toleranceV) finish(RECOVER_TARGET);
-        else if (stallCount >= 3) finish(RECOVER_STALL);
         else if (stepIndex >= maxSteps) finish(RECOVER_MAX_STEPS);
         else if ((unsigned long)(millis() - startedMs) >= 120000UL) finish(RECOVER_TIMEOUT);
-        else st = REC_ST_PULSE;
+        else if (downTrendCount >= noiseSamples) {
+          bool wasUp = currentDir == SCAN_UP_DIR;
+          currentDir = wasUp ? SCAN_DOWN_DIR : SCAN_UP_DIR;
+          if (wasUp) overshootCount++;
+          downTrendCount = 0;
+          hasSample = false;
+          if (currentDir == SCAN_DOWN_DIR) {
+            descentUs = climbUs > 0 ? clampUs((float)climbUs / RECOVER_DESCENT_DIVISOR) : descentUs;
+            stepUs = descentUs;
+          } else {
+            stepUs = climbUs;
+          }
+          st = REC_ST_PULSE;
+        } else st = REC_ST_PULSE;
       }
       break;
   }

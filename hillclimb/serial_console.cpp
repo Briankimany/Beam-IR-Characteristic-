@@ -178,7 +178,14 @@ static void handle(char *cmd) {
   } else if (strcmp(name, "SCAN") == 0) {
     char *arg = strtok(NULL, " ");
     if (arg != NULL && strcmp(arg, "START") == 0) {
-      if (!scanStart()) {
+      char *modeArg = strtok(NULL, " ");
+      char *stepsArg = strtok(NULL, " ");
+      unsigned long modeValue = modeArg != NULL ? strtoul(modeArg, NULL, 10) : SCAN_MODE_BOTH;
+      unsigned long stepsValue = stepsArg != NULL ? strtoul(stepsArg, NULL, 10) : SCAN_PASS_STEPS_N;
+      if (modeValue < SCAN_MODE_UP_DOWN || modeValue > SCAN_MODE_BOTH ||
+          stepsValue < 1 || stepsValue > SCAN_PASS_STEPS_MAX) {
+        telemetryErr("ARGS");
+      } else if (!scanStart((uint8_t)modeValue, (uint16_t)stepsValue)) {
         telemetryErr("BUSY");
       } else {
         telemetryAck(ackText);
@@ -195,7 +202,11 @@ static void handle(char *cmd) {
       Serial.print(F(","));
       Serial.print(scanId());
       Serial.print(F(","));
-      Serial.println(scanSampleCount());
+      Serial.print(scanSampleCount());
+      Serial.print(F(","));
+      Serial.print(scanMode());
+      Serial.print(F(","));
+      Serial.println(scanPassSteps());
     } else {
       telemetryErr(ackText);
     }
@@ -230,21 +241,45 @@ static void handle(char *cmd) {
       char *a3 = strtok(NULL, " ");
       char *a4 = strtok(NULL, " ");
       char *a5 = strtok(NULL, " ");
+      char *a6 = strtok(NULL, " ");
       if (a1 == NULL || a2 == NULL || a3 == NULL) {
         telemetryErr(ackText);
       } else {
-        float targetMv = (float)atof(a1);
-        float gain = (float)atof(a2);
-        uint32_t baseUs = (uint32_t)strtoul(a3, NULL, 10);
-        float tolMv = a4 != NULL ? (float)atof(a4) : 5.0f;
-        uint16_t maxSteps = a5 != NULL ? (uint16_t)strtoul(a5, NULL, 10) : 120;
-        bool ledWasOn = measurementLedOn();
-        if (!recoverStart(targetMv, gain, baseUs, tolMv, maxSteps)) {
-          telemetryErr("BUSY");
+        char *end = NULL;
+        double targetValue = strtod(a1, &end);
+        bool argsValid = a1 != end && *end == '\0';
+        end = NULL;
+        double gainValue = strtod(a2, &end);
+        argsValid = argsValid && a2 != end && *end == '\0';
+        char *baseEnd = NULL;
+        unsigned long baseValue = strtoul(a3, &baseEnd, 10);
+        argsValid = argsValid && a3 != baseEnd && *baseEnd == '\0';
+        double toleranceValue = 5.0;
+        if (a4 != NULL) {
+          end = NULL;
+          toleranceValue = strtod(a4, &end);
+          argsValid = argsValid && a4 != end && *end == '\0';
+        }
+        char *stepsEnd = NULL;
+        unsigned long maxStepsValue = a5 != NULL ? strtoul(a5, &stepsEnd, 10) : 120;
+        if (a5 != NULL) argsValid = argsValid && a5 != stepsEnd && *stepsEnd == '\0';
+        char *noiseEnd = NULL;
+        unsigned long noiseSamplesValue = a6 != NULL ? strtoul(a6, &noiseEnd, 10) : RECOVER_NOISE_SAMPLES_N;
+        if (a6 != NULL) argsValid = argsValid && a6 != noiseEnd && *noiseEnd == '\0';
+        if (!argsValid || targetValue <= 0.0 || gainValue <= 0.0 || toleranceValue < 0.0 ||
+            baseValue == 0 || maxStepsValue < 1 || maxStepsValue > 65535 ||
+            noiseSamplesValue < 1 || noiseSamplesValue > RECOVER_NOISE_SAMPLES_MAX) {
+          telemetryErr("ARGS");
         } else {
-          if (ledWasOn) telemetryLed(millis(), false);
-          reportManual();
-          telemetryAck(ackText);
+          bool ledWasOn = measurementLedOn();
+          if (!recoverStart((float)targetValue, (float)gainValue, (uint32_t)baseValue,
+                            (float)toleranceValue, (uint16_t)maxStepsValue, (uint8_t)noiseSamplesValue)) {
+            telemetryErr("BUSY");
+          } else {
+            if (ledWasOn) telemetryLed(millis(), false);
+            reportManual();
+            telemetryAck(ackText);
+          }
         }
       }
     } else if (arg != NULL && strcmp(arg, "STOP") == 0) {

@@ -286,8 +286,23 @@
           <button id="scanStop">Stop scan</button>
           <button id="markTop">Mark top</button>
         </div>
+        <div class="field-grid">
+          <div>
+            <label class="field-label" for="scanMode">Scan mode</label>
+            <select id="scanMode">
+              <option value="1">1 - UP to DOWN</option>
+              <option value="2">2 - DOWN to UP</option>
+              <option value="3" selected>3 - BOTH, sequential</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label" for="scanSteps">Steps per pass</label>
+            <input id="scanSteps" type="number" min="1" max="200" step="1" value="10">
+          </div>
+        </div>
+        <div id="scanAggregate" class="summary"></div>
         <div id="scanSummary" class="summary"></div>
-        <p class="hint">D6 / B is UP and LEFT. D5 / A is DOWN and RIGHT. Pulse width is fixed from ACFG and shown above.</p>
+        <p class="hint">BOTH starts at the top, scans down, then scans back up. Pulse width is fixed from ACFG.</p>
       </section>
 
       <section class="panel scan-chart scan-voltage">
@@ -296,8 +311,11 @@
       </section>
 
       <section class="panel scan-chart scan-diff">
-        <div class="panel-head"><h2>Differential voltage</h2><span class="muted">green UP / red DOWN</span></div>
-        <div id="scanDiffChart" class="plot"></div>
+        <div class="panel-head">
+          <h2>Differential voltage</h2>
+          <button id="openDiffChart">Open popup</button>
+        </div>
+        <div id="scanDiffMini" class="summary"></div>
       </section>
 
       <section class="panel scan-samples">
@@ -305,7 +323,7 @@
         <div class="scan-table-wrap">
           <table class="sample-table">
             <thead>
-              <tr><th>TIME</th><th>CYCLE</th><th>PHASE</th><th>PULSE</th><th>ON</th><th>OFF</th><th>DIFF</th></tr>
+              <tr><th>TIME</th><th>CYCLE</th><th>PASS</th><th>PULSE</th><th>ON</th><th>OFF</th><th>DIFF</th></tr>
             </thead>
             <tbody id="scanSampleBody"></tbody>
           </table>
@@ -313,6 +331,14 @@
       </section>
     </main>
   </div>
+
+  <dialog id="scanDiffDialog" class="chart-dialog">
+    <div class="panel-head">
+      <h2>Differential voltage profiles</h2>
+      <button id="closeDiffChart">Close</button>
+    </div>
+    <div id="scanDiffChart" class="plot"></div>
+  </dialog>
 
   <div id="recoveryView" class="view">
     <main class="recovery-grid">
@@ -347,10 +373,14 @@
             <label class="field-label" for="recoverMaxSteps">Max steps</label>
             <input id="recoverMaxSteps" type="number" min="1" max="1000" step="1" value="120">
           </div>
+          <div>
+            <label class="field-label" for="recoverNoiseSamples">Noise samples</label>
+            <input id="recoverNoiseSamples" type="number" min="1" max="20" step="1" value="3">
+          </div>
           <button id="recoverStart">Start recovery</button>
         </div>
         <div id="recoverSummary" class="summary"></div>
-        <p class="hint">LED ON holds D9 HIGH and blocks sampling. Recovery forces D9 LOW, then pulses D6 / B upward only until the last scan peak is reached.</p>
+        <p class="hint">LED ON holds D9 HIGH and blocks sampling. Recovery forces D9 LOW, then pulses D6 / B upward until the last scan peak is reached. Consecutive falling samples trigger a shorter D5 / A descent pulse.</p>
       </section>
 
       <section class="panel recovery-chart">
@@ -363,7 +393,7 @@
         <div class="scan-table-wrap">
           <table class="sample-table">
             <thead>
-              <tr><th>STEP</th><th>TIME</th><th>PULSE</th><th>CAPTURE</th><th>DIFF</th><th>ERROR</th></tr>
+              <tr><th>STEP</th><th>DIR</th><th>TIME</th><th>PULSE</th><th>CAPTURE</th><th>DIFF</th><th>ERROR</th></tr>
             </thead>
             <tbody id="recoverStepBody"></tbody>
           </table>

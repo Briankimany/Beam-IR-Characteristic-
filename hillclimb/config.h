@@ -29,17 +29,30 @@
 #define NOISE_V          0.05f
 #define NO_CHANGE_LIMIT  1
 #define DESCENT_CONFIRM  1
+#define RECOVER_NOISE_SAMPLES_N   3
+#define RECOVER_NOISE_SAMPLES_MAX 20
+#define RECOVER_DESCENT_DIVISOR   2.5f
 
 #define STAGE_RETURN_BEST  3
 #define STAGE_SCAN_UP      4
 #define STAGE_SCAN_DOWN    5
 #define STAGE_RECOVER_UP   6
+#define STAGE_RECOVER_DOWN 7
 #define REASON_BEST_REACHED 4
 #define RECOVER_TARGET     0
 #define RECOVER_STOPPED    1
 #define RECOVER_STALL      2
 #define RECOVER_MAX_STEPS  3
 #define RECOVER_TIMEOUT    4
+#define SCAN_COMPLETE      5
+
+#define SCAN_MODE_UP_DOWN  1
+#define SCAN_MODE_DOWN_UP  2
+#define SCAN_MODE_BOTH     3
+#define SCAN_PASS_UP_DOWN  1
+#define SCAN_PASS_DOWN_UP  2
+#define SCAN_PASS_STEPS_N  10
+#define SCAN_PASS_STEPS_MAX 200
 
 #define SCAN_UP_DIR   -1
 #define SCAN_DOWN_DIR  1

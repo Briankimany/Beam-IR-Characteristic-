@@ -35,6 +35,35 @@ def capture_duration_us(raw: dict[str, Any] | None, sampling: dict[str, Any] | N
     return 0.0
 
 
+def _peak_groups(samples: list[dict[str, Any]], key_name: str) -> dict[str, dict[str, Any]]:
+    groups: dict[str, dict[str, Any]] = {}
+    for sample in samples:
+        key = str(sample.get(key_name) or "").upper()
+        if not key:
+            continue
+        mv = _number(sample.get("diff_mv"))
+        record = groups.setdefault(key, {
+            "peak_mv": mv,
+            "peak_cycle": int(_number(sample.get("cycle_index"))),
+            "peak_time_ms": round(_number(sample.get("time_ms")), 3),
+            "sample_count": 0,
+        })
+        record["sample_count"] += 1
+        if mv > record["peak_mv"]:
+            record["peak_mv"] = mv
+            record["peak_cycle"] = int(_number(sample.get("cycle_index")))
+            record["peak_time_ms"] = round(_number(sample.get("time_ms")), 3)
+    return {
+        key: {
+            "peak_mv": round(value["peak_mv"], 3),
+            "peak_cycle": value["peak_cycle"],
+            "peak_time_ms": value["peak_time_ms"],
+            "sample_count": value["sample_count"],
+        }
+        for key, value in sorted(groups.items())
+    }
+
+
 def analyze_scan(dataset: dict[str, Any], raw: dict[str, Any] | None = None,
                  sampling: dict[str, Any] | None = None) -> dict[str, Any]:
     samples = list(dataset.get("samples", []))
@@ -42,6 +71,11 @@ def analyze_scan(dataset: dict[str, Any], raw: dict[str, Any] | None = None,
     diffs = np.array([_number(sample.get("diff_mv")) for sample in samples], dtype=float)
     phases = [str(sample.get("phase", "")).upper() for sample in samples]
     phase_counts = dict(Counter(phases))
+    pass_peaks = _peak_groups(samples, "pass")
+    phase_peaks = _peak_groups(samples, "phase")
+    grouped_peaks = pass_peaks or phase_peaks
+    best_phase = max(grouped_peaks, key=lambda key: grouped_peaks[key]["peak_mv"]) if grouped_peaks else ""
+    best_mv = grouped_peaks[best_phase]["peak_mv"] if best_phase else 0.0
 
     duration_ms = float(times_ms[-1] - times_ms[0]) if len(times_ms) > 1 else 0.0
     end_ms = dataset.get("duration_ms")
@@ -85,6 +119,10 @@ def analyze_scan(dataset: dict[str, Any], raw: dict[str, Any] | None = None,
         "sample_count": len(samples),
         "cycle_count": len(cycle_values),
         "phase_counts": phase_counts,
+        "pass_peaks": pass_peaks,
+        "phase_peaks": phase_peaks,
+        "best_phase": best_phase,
+        "best_mv": best_mv,
         "duration_ms": round(duration_ms, 3),
         "capture_duration_us": round(capture_us, 3),
         "estimated_captures": estimated_captures,

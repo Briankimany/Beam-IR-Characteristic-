@@ -8,10 +8,12 @@ from serial_manager import SerialLine
 
 MODE_NAMES = {0: "SAMPLE", 1: "HILL"}
 STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING", 6: "RECOVERING"}
-STAGE_NAMES = {0: "SEEK", 1: "RETURN", 2: "CLIMB", 3: "RETURN_BEST", 4: "SCAN_UP", 5: "SCAN_DOWN", 6: "RECOVER_UP"}
-REASON_NAMES = {0: "MIN_REACHED", 1: "STOP", 2: "TRIGGER", 3: "MODE_CHANGE", 4: "BEST_REACHED"}
+STAGE_NAMES = {0: "SEEK", 1: "RETURN", 2: "CLIMB", 3: "RETURN_BEST", 4: "SCAN_UP", 5: "SCAN_DOWN", 6: "RECOVER_UP", 7: "RECOVER_DOWN"}
+REASON_NAMES = {0: "MIN_REACHED", 1: "STOP", 2: "TRIGGER", 3: "MODE_CHANGE", 4: "BEST_REACHED", 5: "SCAN_COMPLETE"}
 RECOVER_REASON_NAMES = {0: "TARGET", 1: "STOP", 2: "STALL", 3: "MAX_STEPS", 4: "TIMEOUT"}
 PHASE_NAMES = {0: "UP", 1: "DOWN"}
+SCAN_MODE_NAMES = {1: "UP_TO_DOWN", 2: "DOWN_TO_UP", 3: "BOTH"}
+SCAN_PASS_NAMES = {1: "UP_TO_DOWN", 2: "DOWN_TO_UP"}
 
 
 def _int(parts: list[str], index: int, default: int = 0) -> int:
@@ -177,14 +179,19 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
         }
 
     if kind == "SCAN_START":
+        mode_id = _int(parts, 5, 0)
         return kind, {
             "ms": _int(parts, 2),
             "scan_id": _int(parts, 3),
             "pulse_us": _int(parts, 4),
+            "mode_id": mode_id,
+            "mode": _name(SCAN_MODE_NAMES, mode_id) if mode_id else "LEGACY",
+            "pass_steps": _int(parts, 6, 0),
         }
 
     if kind == "SCAN_SAMPLE":
         phase_id = _int(parts, 5)
+        pass_id = _int(parts, 12, 0)
         return kind, {
             "ms": _int(parts, 2),
             "scan_id": _int(parts, 3),
@@ -197,6 +204,8 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
             "on_mv": _int(parts, 9),
             "off_mv": _int(parts, 10),
             "diff_mv": _int(parts, 11),
+            "pass_id": pass_id,
+            "pass_name": _name(SCAN_PASS_NAMES, pass_id) if pass_id else "",
         }
 
     if kind == "SCAN_END":
@@ -222,6 +231,7 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
             "base_us": _int(parts, 6),
             "tol_mv": _int(parts, 7),
             "max_steps": _int(parts, 8),
+            "noise_samples": _int(parts, 9),
         }
 
     if kind == "RECOVER_STEP":
@@ -234,6 +244,7 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
             "capture_id": _int(parts, 7),
             "diff_mv": _int(parts, 8),
             "error_mv": _int(parts, 9),
+            "overshoot_count": _int(parts, 10),
         }
 
     if kind == "RECOVER_END":
@@ -246,6 +257,7 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
             "step_count": _int(parts, 5),
             "capture_id": _int(parts, 6),
             "diff_mv": _int(parts, 7),
+            "overshoot_count": _int(parts, 8),
         }
 
     if kind == "HELP":

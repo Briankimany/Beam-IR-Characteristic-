@@ -3,7 +3,7 @@
 #include <Arduino.h>
 
 void recoverInit();
-bool recoverStart(float targetMv, float gain, uint32_t baseUs, float tolMv, uint16_t maxSteps);
+bool recoverStart(float targetMv, float gain, uint32_t baseUs, float tolMv, uint16_t maxSteps, uint8_t noiseSamples);
 bool recoverStop();
 void recoverAbort();
 bool recoverActive();

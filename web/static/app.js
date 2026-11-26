@@ -50,9 +50,16 @@ const els = {
   scanStart: document.getElementById("scanStart"),
   scanStop: document.getElementById("scanStop"),
   markTop: document.getElementById("markTop"),
+  scanMode: document.getElementById("scanMode"),
+  scanSteps: document.getElementById("scanSteps"),
   scanState: document.getElementById("scanState"),
   scanSummary: document.getElementById("scanSummary"),
+  scanAggregate: document.getElementById("scanAggregate"),
+  scanDiffMini: document.getElementById("scanDiffMini"),
   scanDiffChart: document.getElementById("scanDiffChart"),
+  scanDiffDialog: document.getElementById("scanDiffDialog"),
+  openDiffChart: document.getElementById("openDiffChart"),
+  closeDiffChart: document.getElementById("closeDiffChart"),
   scanVoltageChart: document.getElementById("scanVoltageChart"),
   scanSampleBody: document.getElementById("scanSampleBody"),
   ledOn: document.getElementById("ledOn"),
@@ -64,6 +71,7 @@ const els = {
   recoverBase: document.getElementById("recoverBase"),
   recoverTol: document.getElementById("recoverTol"),
   recoverMaxSteps: document.getElementById("recoverMaxSteps"),
+  recoverNoiseSamples: document.getElementById("recoverNoiseSamples"),
   recoverState: document.getElementById("recoverState"),
   recoverSummary: document.getElementById("recoverSummary"),
   recoverChordChart: document.getElementById("recoverChordChart"),
@@ -108,7 +116,13 @@ let recoverySourceSamples = [];
 let recoveryRunning = false;
 let recoveryTargetMv = 0;
 let recoveryBaseUs = 0;
-const plotlyConfig = { displaylogo: false, responsive: true, scrollZoom: false, modeBarButtonsToRemove: ["lasso2d", "select2d"] };
+const plotlyConfig = {
+  displaylogo: false,
+  responsive: true,
+  scrollZoom: false,
+  modeBarButtonsToRemove: ["lasso2d", "select2d"],
+  toImageButtonOptions: { format: "png", filename: "telemetry-chart", width: 1600, height: 900, scale: 2 },
+};
 
 function formatV(mv) {
   const value = Number(mv || 0) / 1000;
@@ -124,6 +138,9 @@ function emptyScanDataset() {
     scan_id: 0,
     axis: "vertical",
     pulse_width_us: 0,
+    mode_id: 0,
+    mode: "LEGACY",
+    pass_steps: 0,
     top_mark_ms: null,
     started_ms: null,
     ended_ms: null,
@@ -145,6 +162,9 @@ function emptyRecoveryDataset() {
     base_us: 0,
     tol_mv: 0,
     max_steps: 0,
+    noise_samples: 0,
+    overshoot_count: 0,
+    step_count: 0,
     reason: null,
     reason_name: null,
     sample_count: 0,
@@ -256,21 +276,82 @@ function scanPairDeltas(samples) {
   return pairs;
 }
 
-function scanDiffTrace(samples) {
-  return {
-    x: samples.map((sample) => scanNumber(sample.time_ms, 0) / 1000),
-    y: samples.map((sample) => scanNumber(sample.diff_mv, 0)),
-    text: samples.map((sample) => sample.phase || ""),
+function scanProfileTraces(samples) {
+  const groups = new Map();
+  for (const sample of samples) {
+    const label = sample.pass || (sample.phase === "DOWN" ? "UP_TO_DOWN" : sample.phase === "UP" ? "DOWN_TO_UP" : "UNKNOWN");
+    if (!groups.has(label)) groups.set(label, []);
+    groups.get(label).push(sample);
+  }
+  const colors = { UP_TO_DOWN: "#f85149", DOWN_TO_UP: "#56d364", UP: "#56d364", DOWN: "#f85149" };
+  return [...groups.entries()].map(([label, points]) => ({
+    x: points.map((sample) => scanNumber(sample.time_ms, 0) / 1000),
+    y: points.map((sample) => scanNumber(sample.diff_mv, 0)),
     type: "scatter",
     mode: "lines+markers",
-    name: "DIFF",
-    line: { color: "#d2a8ff", width: 2 },
-    marker: {
-      color: samples.map((sample) => (sample.phase === "UP" ? "#56d364" : "#f85149")),
-      size: 4,
-    },
-    hovertemplate: "DIFF<br>%{x:.3f} s<br>%{y:.1f} mV<br>%{text}<extra></extra>",
-  };
+    name: label.replaceAll("_", " "),
+    line: { color: colors[label] || "#d2a8ff", width: 2 },
+    marker: { color: colors[label] || "#d2a8ff", size: 4 },
+    hovertemplate: label.replaceAll("_", " ") + "<br>%{x:.3f} s<br>%{y:.1f} mV<extra></extra>",
+  }));
+}
+
+function scanPeaksBy(samples, key) {
+  const peaks = {};
+  for (const sample of samples) {
+    const label = String(sample[key] || "");
+    if (!label) continue;
+    const value = scanNumber(sample.diff_mv, 0);
+    if (peaks[label] === undefined || value > peaks[label]) peaks[label] = value;
+  }
+  return peaks;
+}
+
+function renderScanAggregate(samples, analysis) {
+  if (!els.scanAggregate || !els.scanDiffMini) return;
+  const backendPeaks = analysis && analysis.pass_peaks && Object.keys(analysis.pass_peaks).length
+    ? analysis.pass_peaks : (analysis && analysis.phase_peaks) || {};
+  const passPeaks = scanPeaksBy(samples, "pass");
+  const phasePeaks = scanPeaksBy(samples, "phase");
+  const grouped = Object.keys(passPeaks).length ? passPeaks : phasePeaks;
+  const peaks = Object.keys(backendPeaks).length
+    ? Object.fromEntries(Object.entries(backendPeaks).map(([key, value]) => [key, scanNumber(value.peak_mv, 0)]))
+    : grouped;
+  const bestPhase = analysis && analysis.best_phase
+    ? analysis.best_phase
+    : Object.keys(peaks).sort((a, b) => peaks[b] - peaks[a])[0];
+  const best = scanNumber(analysis && analysis.best_mv, scanNumber(peaks[bestPhase], 0));
+  const mode = scanDataset.mode || "LEGACY";
+  const rows = [
+    ["MODE", mode.replaceAll("_", " ")],
+    ["STEPS / PASS", String(scanNumber(scanDataset.pass_steps, 0))],
+    ["UP > DOWN", formatV(peaks.UP_TO_DOWN ?? peaks.DOWN ?? 0)],
+    ["DOWN > UP", formatV(peaks.DOWN_TO_UP ?? peaks.UP ?? 0)],
+    ["BEST PEAK", formatV(best) + (bestPhase ? " (" + bestPhase.replaceAll("_", " ") + ")" : "")],
+    ["RECOVERY TARGET", formatV(best)],
+  ];
+  renderSummaryRows(rows);
+  renderSummaryRows([
+    ["UP > DOWN", formatV(peaks.UP_TO_DOWN ?? peaks.DOWN ?? 0)],
+    ["DOWN > UP", formatV(peaks.DOWN_TO_UP ?? peaks.UP ?? 0)],
+    ["BEST", formatV(best)],
+  ], els.scanDiffMini);
+}
+
+function renderSummaryRows(rows, target) {
+  const node = target || els.scanAggregate;
+  if (!node) return;
+  node.innerHTML = "";
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    const name = document.createElement("span");
+    const data = document.createElement("strong");
+    name.textContent = label;
+    data.textContent = value;
+    row.appendChild(name);
+    row.appendChild(data);
+    node.appendChild(row);
+  }
 }
 
 function renderScanSummary(samples, analysis) {
@@ -329,10 +410,11 @@ function renderScanSamples(samples) {
   const rows = samples.slice(-500).reverse();
   for (const sample of rows) {
     const direction = scanNumber(sample.pulse_direction, 0) < 0 ? "UP / B" : "DOWN / A";
+    const pass = sample.pass || sample.phase || "";
     const values = [
       (scanNumber(sample.time_ms, 0) / 1000).toFixed(3) + " s",
       String(scanNumber(sample.cycle_index, 0)),
-      String(sample.phase || ""),
+      String(pass).replaceAll("_", " "),
       direction,
       formatV(sample.on_mv),
       formatV(sample.off_mv),
@@ -365,8 +447,9 @@ function renderScan(data) {
     scanTrace(samples, "off_mv", "OFF", "#58a6ff"),
   ], "ON / OFF voltage", "mV", "time (s)");
 
-  plotlyLines(els.scanDiffChart, [scanDiffTrace(samples)], "Differential voltage", "mV", "time (s)");
+  plotlyLines(els.scanDiffChart, scanProfileTraces(samples), "Differential voltage profiles", "mV", "time (s)");
 
+  renderScanAggregate(samples, scanDataset.analysis);
   renderScanSummary(samples, scanDataset.analysis);
   renderScanSamples(samples);
   updateScanControls();
@@ -381,7 +464,7 @@ async function loadLatestScan() {
       renderScan(emptyScanDataset());
       return;
     }
-    const data = await api("/api/scans/" + active.scan_id);
+    const data = await api("/api/scans/" + active.scan_id + "/analysis");
     scanRunning = Boolean(active.active);
     if (data.top_mark_ms !== null && data.top_mark_ms !== undefined) scanTopMs = Number(data.top_mark_ms);
     renderScan(data);
@@ -391,7 +474,9 @@ async function loadLatestScan() {
 }
 
 async function startScan() {
-  await sendCommand("SCAN START");
+  const mode = scanNumber(els.scanMode ? els.scanMode.value : 3, 3);
+  const steps = scanNumber(els.scanSteps ? els.scanSteps.value : 10, 10);
+  await sendCommand("SCAN START " + Math.round(mode) + " " + Math.round(steps));
 }
 
 async function stopScan() {
@@ -412,6 +497,9 @@ function renderRecoverySummary(samples) {
   const steps = scanNumber(recoveryDataset.step_count, samples.length);
   const gain = scanNumber(recoveryDataset.gain, Number(els.recoverGain ? els.recoverGain.value : 0));
   const pulse = samples.length ? scanNumber(samples[samples.length - 1].pulse_us, base) : base;
+  const noiseSamples = scanNumber(recoveryDataset.noise_samples,
+    scanNumber(els.recoverNoiseSamples ? els.recoverNoiseSamples.value : 3, 3));
+  const overshoots = scanNumber(recoveryDataset.overshoot_count, 0);
   const rows = [
     ["LED", ledOn ? "ON" : "OFF"],
     ["STATE", recoveryRunning ? "RECOVERING" : "IDLE"],
@@ -420,6 +508,8 @@ function renderRecoverySummary(samples) {
     ["BASE", widthText(base)],
     ["GAIN", gain.toFixed(2) + "x"],
     ["PULSE", widthText(pulse)],
+    ["NOISE", String(noiseSamples)],
+    ["OVERSHOOTS", String(overshoots)],
     ["STEPS", String(steps)],
     ["DIFF", formatV(last)],
     ["PEAK", formatV(peak)],
@@ -444,8 +534,11 @@ function renderRecoverySteps(samples) {
   els.recoverStepBody.innerHTML = "";
   const rows = samples.slice(-500).reverse();
   for (const sample of rows) {
+    const dirValue = scanNumber(sample.dir !== undefined ? sample.dir : sample.pulse_direction, 0);
+    const dirText = dirValue < 0 ? "UP" : dirValue > 0 ? "DOWN" : "-";
     const values = [
       String(scanNumber(sample.step, 0)),
+      dirText,
       (scanNumber(sample.time_ms, 0) / 1000).toFixed(3) + " s",
       widthText(scanNumber(sample.pulse_us, 0)),
       String(scanNumber(sample.capture_id, 0)),
@@ -507,7 +600,7 @@ async function refreshRecoveryTarget() {
     const data = await api("/api/scans/" + scan.scan_id);
     const analysisData = await api("/api/scans/" + scan.scan_id + "/analysis");
     const analysisResult = analysisData.analysis || {};
-    recoveryTargetMv = scanNumber(analysisResult.max_mv, 0);
+    recoveryTargetMv = scanNumber(analysisResult.best_mv, scanNumber(analysisResult.max_mv, 0));
     recoveryBaseUs = scanNumber(scan.pulse_width_us, scanNumber(data.pulse_width_us, 0));
     recoverySourceSamples = (data.samples || []).map((sample) => ({
       cycle_index: scanNumber(sample.cycle_index, 0),
@@ -549,12 +642,15 @@ async function startRecovery() {
   const base = scanNumber(els.recoverBase ? els.recoverBase.value : recoveryBaseUs, recoveryBaseUs);
   const tol = scanNumber(els.recoverTol ? els.recoverTol.value : 5, 5);
   const maxSteps = scanNumber(els.recoverMaxSteps ? els.recoverMaxSteps.value : 120, 120);
+  const noiseSamples = Math.min(20, Math.max(1,
+    Math.round(scanNumber(els.recoverNoiseSamples ? els.recoverNoiseSamples.value : 3, 3))));
   if (!target || !base) {
     els.lastResponse.textContent = "target and base pulse required";
     return;
   }
   await sendCommand("RECOVER START " + Math.round(target) + " " + gain.toFixed(2)
-    + " " + Math.round(base) + " " + Math.round(tol) + " " + Math.round(maxSteps));
+    + " " + Math.round(base) + " " + Math.round(tol) + " " + Math.round(maxSteps)
+    + " " + noiseSamples);
 }
 
 async function stopRecovery() {
@@ -1005,6 +1101,9 @@ function handleEvent(event, initial) {
       scan_id: scanNumber(fields.scan_id, 0),
       axis: "vertical",
       pulse_width_us: scanNumber(fields.pulse_us, 0),
+      mode_id: scanNumber(fields.mode_id, 0),
+      mode: fields.mode || "LEGACY",
+      pass_steps: scanNumber(fields.pass_steps, 0),
       top_mark_ms: scanTopMs,
       started_ms: startMs,
       ended_ms: null,
@@ -1023,6 +1122,9 @@ function handleEvent(event, initial) {
         scan_id: sampleId,
         axis: "vertical",
         pulse_width_us: scanNumber(fields.pulse_us, 0),
+        mode_id: scanNumber(fields.mode_id, 0),
+        mode: fields.mode || "LEGACY",
+        pass_steps: scanNumber(fields.pass_steps, 0),
         top_mark_ms: scanTopMs,
         started_ms: sampleMs,
         ended_ms: null,
@@ -1035,6 +1137,8 @@ function handleEvent(event, initial) {
       time_ms: Math.max(0, sampleMs - scanStartMs),
       cycle_index: scanNumber(fields.cycle_index, 0),
       phase: fields.phase || "UNKNOWN",
+      pass: fields.pass_name || "",
+      pass_id: scanNumber(fields.pass_id, 0),
       pulse_direction: scanNumber(fields.dir, 0),
       pulse_us: scanNumber(fields.pulse_us, 0),
       capture_id: scanNumber(fields.capture_id, 0),
@@ -1078,6 +1182,8 @@ function handleEvent(event, initial) {
       base_us: base,
       tol_mv: scanNumber(fields.tol_mv, 0),
       max_steps: scanNumber(fields.max_steps, 0),
+      noise_samples: scanNumber(fields.noise_samples, 3),
+      overshoot_count: 0,
       reason: null,
       reason_name: null,
       step_count: 0,
@@ -1106,6 +1212,8 @@ function handleEvent(event, initial) {
         base_us: scanNumber(recoveryDataset.base_us, recoveryBaseUs),
         tol_mv: scanNumber(recoveryDataset.tol_mv, 5),
         max_steps: scanNumber(recoveryDataset.max_steps, 120),
+        noise_samples: scanNumber(recoveryDataset.noise_samples, 3),
+        overshoot_count: scanNumber(recoveryDataset.overshoot_count, 0),
         reason: null,
         reason_name: null,
         step_count: 0,
@@ -1114,12 +1222,15 @@ function handleEvent(event, initial) {
     }
     recoveryDataset.samples.push({
       step: scanNumber(fields.step, recoveryDataset.samples.length + 1),
+      dir: scanNumber(fields.dir, 0),
       time_ms: Math.max(0, stepMs - scanNumber(recoveryDataset.started_ms, stepMs)),
       pulse_us: scanNumber(fields.pulse_us, recoveryDataset.base_us),
       capture_id: scanNumber(fields.capture_id, 0),
       diff_mv: scanNumber(fields.diff_mv, 0),
       error_mv: scanNumber(fields.error_mv, 0),
+      overshoot_count: scanNumber(fields.overshoot_count, 0),
     });
+    recoveryDataset.overshoot_count = scanNumber(fields.overshoot_count, recoveryDataset.overshoot_count);
     recoveryDataset.step_count = recoveryDataset.samples.length;
     recoveryDataset.duration_ms = Math.max(0, stepMs - scanNumber(recoveryDataset.started_ms, stepMs));
     recoveryRunning = true;
@@ -1128,6 +1239,7 @@ function handleEvent(event, initial) {
     recoveryDataset.ended_ms = scanNumber(fields.ms, 0);
     recoveryDataset.duration_ms = Math.max(0, recoveryDataset.ended_ms - scanNumber(recoveryDataset.started_ms, recoveryDataset.ended_ms));
     recoveryDataset.step_count = scanNumber(fields.step_count, recoveryDataset.samples.length);
+    recoveryDataset.overshoot_count = scanNumber(fields.overshoot_count, recoveryDataset.overshoot_count);
     recoveryDataset.reason = fields.reason;
     recoveryDataset.reason_name = fields.reason_name;
     recoveryRunning = false;
@@ -1991,6 +2103,14 @@ document.getElementById("recordNote").addEventListener("click", manualAction(rec
 els.scanStart.addEventListener("click", manualAction(startScan));
 els.scanStop.addEventListener("click", manualAction(stopScan));
 els.markTop.addEventListener("click", manualAction(markScanTop));
+els.openDiffChart.addEventListener("click", () => {
+  if (!els.scanDiffDialog) return;
+  if (!els.scanDiffDialog.open) els.scanDiffDialog.showModal();
+  if (window.Plotly && els.scanDiffChart) window.Plotly.Plots.resize(els.scanDiffChart);
+});
+els.closeDiffChart.addEventListener("click", () => {
+  if (els.scanDiffDialog && els.scanDiffDialog.open) els.scanDiffDialog.close();
+});
 els.ledOn.addEventListener("click", manualAction(() => setLed(true)));
 els.ledOff.addEventListener("click", manualAction(() => setLed(false)));
 els.recoverStart.addEventListener("click", manualAction(startRecovery));

@@ -160,16 +160,20 @@ void telemetryAutoConfig(unsigned long ms, uint8_t manualCount, uint8_t seekRuns
   Serial.println(seekUs);
 }
 
-void telemetryScanStart(unsigned long ms, uint16_t scanId, uint32_t pulseUs) {
+void telemetryScanStart(unsigned long ms, uint16_t scanId, uint32_t pulseUs, uint8_t mode, uint16_t passSteps) {
   Serial.print(F("EV,SCAN_START,"));
   Serial.print(ms);
   Serial.print(F(","));
   Serial.print(scanId);
   Serial.print(F(","));
-  Serial.println(pulseUs);
+  Serial.print(pulseUs);
+  Serial.print(F(","));
+  Serial.print(mode);
+  Serial.print(F(","));
+  Serial.println(passSteps);
 }
 
-void telemetryScanSample(unsigned long ms, uint16_t scanId, uint32_t cycle, uint8_t phase, int dir, uint32_t pulseUs, unsigned long captureId) {
+void telemetryScanSample(unsigned long ms, uint16_t scanId, uint32_t cycle, uint8_t phase, int dir, uint32_t pulseUs, unsigned long captureId, uint8_t passId) {
   Serial.print(F("EV,SCAN_SAMPLE,"));
   Serial.print(ms);
   Serial.print(F(","));
@@ -189,7 +193,9 @@ void telemetryScanSample(unsigned long ms, uint16_t scanId, uint32_t cycle, uint
   Serial.print(F(","));
   Serial.print(toMv(sys.last.offV));
   Serial.print(F(","));
-  Serial.println(toMv(sys.last.diffV));
+  Serial.print(toMv(sys.last.diffV));
+  Serial.print(F(","));
+  Serial.println(passId);
 }
 
 void telemetryScanEnd(unsigned long ms, uint16_t scanId, uint8_t reason, uint32_t sampleCount) {
@@ -210,7 +216,7 @@ void telemetryLed(unsigned long ms, bool on) {
   Serial.println(on ? 1 : 0);
 }
 
-void telemetryRecoverStart(unsigned long ms, uint16_t recoverId, float targetMv, float gain, uint32_t baseUs, float tolMv, uint16_t maxSteps) {
+void telemetryRecoverStart(unsigned long ms, uint16_t recoverId, float targetMv, float gain, uint32_t baseUs, float tolMv, uint16_t maxSteps, uint8_t noiseSamples) {
   Serial.print(F("EV,RECOVER_START,"));
   Serial.print(ms);
   Serial.print(F(","));
@@ -224,10 +230,12 @@ void telemetryRecoverStart(unsigned long ms, uint16_t recoverId, float targetMv,
   Serial.print(F(","));
   Serial.print((long)(tolMv + 0.5f));
   Serial.print(F(","));
-  Serial.println(maxSteps);
+  Serial.print(maxSteps);
+  Serial.print(F(","));
+  Serial.println(noiseSamples);
 }
 
-void telemetryRecoverStep(unsigned long ms, uint16_t recoverId, uint16_t step, int dir, uint32_t pulseUs, unsigned long captureId, long diffMv, long errorMv) {
+void telemetryRecoverStep(unsigned long ms, uint16_t recoverId, uint16_t step, int dir, uint32_t pulseUs, unsigned long captureId, long diffMv, long errorMv, uint16_t overshootCount) {
   Serial.print(F("EV,RECOVER_STEP,"));
   Serial.print(ms);
   Serial.print(F(","));
@@ -243,10 +251,12 @@ void telemetryRecoverStep(unsigned long ms, uint16_t recoverId, uint16_t step, i
   Serial.print(F(","));
   Serial.print(diffMv);
   Serial.print(F(","));
-  Serial.println(errorMv);
+  Serial.print(errorMv);
+  Serial.print(F(","));
+  Serial.println(overshootCount);
 }
 
-void telemetryRecoverEnd(unsigned long ms, uint16_t recoverId, uint8_t reason, uint16_t steps, unsigned long captureId, float diffV) {
+void telemetryRecoverEnd(unsigned long ms, uint16_t recoverId, uint8_t reason, uint16_t steps, unsigned long captureId, float diffV, uint16_t overshootCount) {
   Serial.print(F("EV,RECOVER_END,"));
   Serial.print(ms);
   Serial.print(F(","));
@@ -258,7 +268,9 @@ void telemetryRecoverEnd(unsigned long ms, uint16_t recoverId, uint8_t reason, u
   Serial.print(F(","));
   Serial.print(captureId);
   Serial.print(F(","));
-  Serial.println(toMv(diffV));
+  Serial.print(toMv(diffV));
+  Serial.print(F(","));
+  Serial.println(overshootCount);
 }
 
 void telemetryBest(unsigned long ms, float bestV, long bestPosUs, long posUs) {
@@ -318,5 +330,5 @@ void telemetryErr(const char *cmd) {
 }
 
 void telemetryHelp() {
-  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;SCFG <R> <C> <X> <Fdem> <Nsamp>;ACFG <samples> <seekRuns> <seekUs>;SCAN START;SCAN STOP;SCAN;LED ON;LED OFF;LED;RECOVER START <targetMv> <gain> <baseUs> [tolMv] [maxSteps];RECOVER STOP;RECOVER;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
+  Serial.println(F("EV,HELP,HELP;START;STOP;STATUS;MODE;MODE SAMPLE;MODE HILL;SAMPLE;FREQ <hz>;DUTY <pct>;WIDTH <us>;SCFG <R> <C> <X> <Fdem> <Nsamp>;ACFG <samples> <seekRuns> <seekUs>;SCAN START [1|2|3] [steps];SCAN STOP;SCAN;LED ON;LED OFF;LED;RECOVER START <targetMv> <gain> <baseUs> [tolMv] [maxSteps] [noiseSamples];RECOVER STOP;RECOVER;MOTOR A;MOTOR B;MOTOR OFF;MANUAL"));
 }

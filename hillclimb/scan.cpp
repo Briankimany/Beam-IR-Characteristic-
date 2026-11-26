@@ -9,21 +9,24 @@
 
 enum ScanState {
   SCAN_ST_IDLE,
-  SCAN_ST_UP_PULSE,
-  SCAN_ST_UP_WAIT,
-  SCAN_ST_UP_SAMPLE,
-  SCAN_ST_DOWN_PULSE,
-  SCAN_ST_DOWN_WAIT,
-  SCAN_ST_DOWN_SAMPLE
+  SCAN_ST_PULSE,
+  SCAN_ST_PULSE_WAIT,
+  SCAN_ST_SAMPLE_WAIT
 };
 
 static ScanState st;
 static uint16_t scanSequence;
 static uint32_t pulseUs;
 static unsigned long startedMs;
-static uint32_t cycleIndex;
 static uint32_t sampleCount;
 static bool stopRequested;
+static uint8_t scanModeId;
+static uint16_t passSteps;
+static uint8_t passIndex;
+static uint16_t passStep;
+static uint8_t currentPass;
+static uint8_t currentPhase;
+static int currentDir;
 
 static void pulseMotor(int dir, uint8_t stage) {
   motorPulse(dir, pulseUs);
@@ -39,19 +42,62 @@ static void finishScan(uint8_t reason) {
   telemetryStatus();
 }
 
+static void beginPass(uint8_t index) {
+  passIndex = index;
+  passStep = 0;
+  if (scanModeId == SCAN_MODE_UP_DOWN || (scanModeId == SCAN_MODE_BOTH && index == 0)) {
+    currentPass = SCAN_PASS_UP_DOWN;
+    currentPhase = SCAN_PHASE_DOWN;
+    currentDir = SCAN_DOWN_DIR;
+  } else {
+    currentPass = SCAN_PASS_DOWN_UP;
+    currentPhase = SCAN_PHASE_UP;
+    currentDir = SCAN_UP_DIR;
+  }
+}
+
+static void completeSample() {
+  telemetryScanSample(millis(), scanSequence, passStep, currentPhase, currentDir,
+                      pulseUs, sys.captureId, currentPass);
+  sampleCount++;
+  passStep++;
+  if (stopRequested) {
+    finishScan(1);
+    return;
+  }
+  if (passStep >= passSteps) {
+    if (scanModeId == SCAN_MODE_BOTH && passIndex == 0) {
+      beginPass(1);
+      st = SCAN_ST_PULSE;
+      return;
+    }
+    finishScan(SCAN_COMPLETE);
+    return;
+  }
+  st = SCAN_ST_PULSE;
+}
+
 void scanInit() {
   st = SCAN_ST_IDLE;
   scanSequence = 0;
   pulseUs = 0;
   startedMs = 0;
-  cycleIndex = 0;
   sampleCount = 0;
   stopRequested = false;
+  scanModeId = SCAN_MODE_BOTH;
+  passSteps = SCAN_PASS_STEPS_N;
+  passIndex = 0;
+  passStep = 0;
+  currentPass = SCAN_PASS_UP_DOWN;
+  currentPhase = SCAN_PHASE_DOWN;
+  currentDir = SCAN_DOWN_DIR;
 }
 
-bool scanStart() {
+bool scanStart(uint8_t mode, uint16_t steps) {
   if (st != SCAN_ST_IDLE || motorBusy() || measurementBusy() || measurementLedOn()) return false;
   if (recoverActive()) return false;
+  if (mode < SCAN_MODE_UP_DOWN || mode > SCAN_MODE_BOTH) return false;
+  if (steps < 1 || steps > SCAN_PASS_STEPS_MAX) return false;
 
   autoClimbStop(3);
   recoverAbort();
@@ -64,12 +110,14 @@ bool scanStart() {
 
   scanSequence++;
   startedMs = millis();
-  cycleIndex = 0;
   sampleCount = 0;
   stopRequested = false;
-  st = SCAN_ST_UP_PULSE;
+  scanModeId = mode;
+  passSteps = steps;
+  beginPass(0);
+  st = SCAN_ST_PULSE;
   sys.status = ST_SCANNING;
-  telemetryScanStart(startedMs, scanSequence, pulseUs);
+  telemetryScanStart(startedMs, scanSequence, pulseUs, scanModeId, passSteps);
   telemetryStatus();
   return true;
 }
@@ -96,63 +144,37 @@ uint32_t scanSampleCount() {
   return sampleCount;
 }
 
+uint8_t scanMode() {
+  return scanModeId;
+}
+
+uint16_t scanPassSteps() {
+  return passSteps;
+}
+
 void scanService() {
   switch (st) {
     case SCAN_ST_IDLE:
       return;
 
-    case SCAN_ST_UP_PULSE:
+    case SCAN_ST_PULSE:
       if (!motorBusy()) {
-        pulseMotor(SCAN_UP_DIR, STAGE_SCAN_UP);
-        st = SCAN_ST_UP_WAIT;
+        uint8_t stage = currentPass == SCAN_PASS_UP_DOWN ? STAGE_SCAN_DOWN : STAGE_SCAN_UP;
+        pulseMotor(currentDir, stage);
+        st = SCAN_ST_PULSE_WAIT;
       }
       break;
 
-    case SCAN_ST_UP_WAIT:
-      if (!motorBusy()) {
-        measurementStart();
-        st = SCAN_ST_UP_SAMPLE;
-      }
-      break;
-
-    case SCAN_ST_UP_SAMPLE:
-      if (!measurementBusy()) {
-        telemetryScanSample(millis(), scanSequence, cycleIndex, SCAN_PHASE_UP, SCAN_UP_DIR,
-                            pulseUs, sys.captureId);
-        sampleCount++;
-        if (stopRequested) {
-          finishScan(1);
-        } else {
-          st = SCAN_ST_DOWN_PULSE;
-        }
-      }
-      break;
-
-    case SCAN_ST_DOWN_PULSE:
-      if (!motorBusy()) {
-        pulseMotor(SCAN_DOWN_DIR, STAGE_SCAN_DOWN);
-        st = SCAN_ST_DOWN_WAIT;
-      }
-      break;
-
-    case SCAN_ST_DOWN_WAIT:
+    case SCAN_ST_PULSE_WAIT:
       if (!motorBusy()) {
         measurementStart();
-        st = SCAN_ST_DOWN_SAMPLE;
+        st = SCAN_ST_SAMPLE_WAIT;
       }
       break;
 
-    case SCAN_ST_DOWN_SAMPLE:
+    case SCAN_ST_SAMPLE_WAIT:
       if (!measurementBusy()) {
-        telemetryScanSample(millis(), scanSequence, cycleIndex, SCAN_PHASE_DOWN, SCAN_DOWN_DIR,
-                            pulseUs, sys.captureId);
-        sampleCount++;
-        cycleIndex++;
-        if (stopRequested) {
-          finishScan(1);
-        } else {
-          st = SCAN_ST_UP_PULSE;
-        }
+        completeSample();
       }
       break;
   }
