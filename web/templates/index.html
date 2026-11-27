@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Local telemetry console for the hill-climb Arduino bench.">
   <title>Hill Climb Telemetry</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
   <header class="topbar">
@@ -310,9 +310,9 @@
       <div class="view-head">
         <div>
           <span class="eyebrow">Sweep workspace</span>
-          <h2>Vertical scan</h2>
+          <h2 id="scanViewTitle">Vertical scan</h2>
         </div>
-        <p>Run one-direction or sequential two-pass sweeps and compare peak response by pass.</p>
+        <p>Choose a vertical or horizontal axis, run one-direction or sequential two-pass sweeps, and compare peak response by pass.</p>
       </div>
       <main class="scan-grid">
         <section class="panel scan-controls">
@@ -327,11 +327,10 @@
           </div>
           <div class="field-grid">
             <div>
-              <label class="field-label" for="scanMode">Scan mode</label>
-              <select id="scanMode" data-cache-key>
-                <option value="1">1 - UP to DOWN</option>
-                <option value="2">2 - DOWN to UP</option>
-                <option value="3" selected>3 - BOTH, sequential</option>
+              <label class="field-label" for="scanAxis">Scan axis</label>
+              <select id="scanAxis" data-cache-key>
+                <option value="vertical" selected>Vertical</option>
+                <option value="horizontal">Horizontal</option>
               </select>
             </div>
             <div>
@@ -339,9 +338,20 @@
               <input id="scanSteps" data-cache-key type="number" min="1" max="200" step="1" value="10">
             </div>
           </div>
+          <span class="field-label">Scan direction</span>
+          <div id="scanModeButtons" class="button-grid three scan-mode-buttons" role="group" aria-label="Scan direction">
+            <button type="button" data-scan-mode="1">UP → DOWN</button>
+            <button type="button" data-scan-mode="2">DOWN → UP</button>
+            <button type="button" data-scan-mode="3" class="active" aria-pressed="true">BOTH</button>
+          </div>
+          <select id="scanMode" data-cache-key hidden>
+            <option value="1">UP to DOWN</option>
+            <option value="2">DOWN to UP</option>
+            <option value="3" selected>BOTH</option>
+          </select>
           <div id="scanAggregate" class="summary"></div>
           <div id="scanSummary" class="summary"></div>
-          <p class="hint">BOTH starts at the top, scans down, then scans back up. Pulse width is fixed from ACFG.</p>
+          <p id="scanHint" class="hint">BOTH starts at the top, scans down, then scans back up. Pulse width is fixed from ACFG.</p>
         </section>
 
         <section class="panel scan-chart scan-voltage">
@@ -355,6 +365,15 @@
             <button id="openDiffChart">Open popup</button>
           </div>
           <div id="scanDiffMini" class="summary"></div>
+        </section>
+
+        <section class="panel scan-chart scan-heatmap">
+          <div class="panel-head">
+            <h3>Combined directional heatmap</h3>
+            <span id="scanHeatmapInfo" class="muted">steps from marked start</span>
+          </div>
+          <div id="scanHeatmapChart" class="plot"></div>
+          <div id="scanHeatmapSummary" class="summary"></div>
         </section>
 
         <section class="panel scan-samples">
@@ -450,7 +469,8 @@
   </dialog>
 
   <script src="/static/vendor/plotly.min.js"></script>
-  <script src="/static/js/config-cache.js"></script>
-  <script src="/static/app.js"></script>
+  <script src="/static/js/config-cache.js?v=4"></script>
+  <script src="/static/js/controls.js?v=4"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

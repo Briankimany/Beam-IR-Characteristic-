@@ -50,6 +50,7 @@ const els = {
   scanStart: document.getElementById("scanStart"),
   scanStop: document.getElementById("scanStop"),
   markTop: document.getElementById("markTop"),
+  scanAxis: document.getElementById("scanAxis"),
   scanMode: document.getElementById("scanMode"),
   scanSteps: document.getElementById("scanSteps"),
   scanState: document.getElementById("scanState"),
@@ -61,6 +62,9 @@ const els = {
   openDiffChart: document.getElementById("openDiffChart"),
   closeDiffChart: document.getElementById("closeDiffChart"),
   scanVoltageChart: document.getElementById("scanVoltageChart"),
+  scanHeatmapChart: document.getElementById("scanHeatmapChart"),
+  scanHeatmapInfo: document.getElementById("scanHeatmapInfo"),
+  scanHeatmapSummary: document.getElementById("scanHeatmapSummary"),
   scanSampleBody: document.getElementById("scanSampleBody"),
   ledOn: document.getElementById("ledOn"),
   ledOff: document.getElementById("ledOff"),
@@ -110,17 +114,37 @@ let scanDataset = emptyScanDataset();
 let scanStartMs = null;
 let scanRunning = false;
 let scanTopMs = null;
+let scanTopOrigin = "";
+let scanStartLabel = "";
+let scanTravelLabel = "";
+let scanAxisValue = "vertical";
 let ledOn = false;
 let recoveryDataset = emptyRecoveryDataset();
 let recoverySourceSamples = [];
 let recoveryRunning = false;
 let recoveryTargetMv = 0;
 let recoveryBaseUs = 0;
+const plotlyCameraIcon = window.Plotly && window.Plotly.Icons ? window.Plotly.Icons.camera : undefined;
 const plotlyConfig = {
   displaylogo: false,
   responsive: true,
   scrollZoom: false,
   modeBarButtonsToRemove: ["lasso2d", "select2d"],
+  modeBarButtonsToAdd: [{
+    name: "toJpeg",
+    title: "Download plot as a JPEG",
+    icon: plotlyCameraIcon,
+    click: (gd) => {
+      if (!window.Plotly) return;
+      return window.Plotly.downloadImage(gd, {
+        format: "jpeg",
+        filename: (gd && gd.id ? gd.id : "telemetry-chart") + "-jpeg",
+        width: 1600,
+        height: 900,
+        scale: 2,
+      }).catch(console.error);
+    },
+  }],
   toImageButtonOptions: { format: "png", filename: "telemetry-chart", width: 1600, height: 900, scale: 2 },
 };
 
@@ -142,6 +166,11 @@ function emptyScanDataset() {
     mode: "LEGACY",
     pass_steps: 0,
     top_mark_ms: null,
+    top_origin: "",
+    start_label: "",
+    travel_label: "",
+    direction: "",
+    origin: "",
     started_ms: null,
     ended_ms: null,
     duration_ms: 0,
@@ -276,6 +305,44 @@ function scanPairDeltas(samples) {
   return pairs;
 }
 
+function scanAxisForDisplay() {
+  return scanDataset.axis === "horizontal" || scanAxisValue === "horizontal" ? "horizontal" : "vertical";
+}
+
+function scanOppositeForDisplay(value, axis) {
+  if (window.ControlRegistry && window.ControlRegistry.opposite) return window.ControlRegistry.opposite(value, axis);
+  return axis === "horizontal" ? (value === "LEFT" ? "RIGHT" : "LEFT") : (value === "UP" ? "DOWN" : "UP");
+}
+
+function scanPassDirections() {
+  const axis = scanAxisForDisplay();
+  const canonical = window.ControlRegistry && window.ControlRegistry.canonical
+    ? window.ControlRegistry.canonical : (value) => {
+      const words = String(value || "").toLowerCase().split(/[^a-z]+/).filter(Boolean);
+      if (words.some((word) => word === "left" || word === "up" || word === "top")) return axis === "horizontal" ? "LEFT" : "UP";
+      if (words.some((word) => word === "right" || word === "down" || word === "bottom")) return axis === "horizontal" ? "RIGHT" : "DOWN";
+      return null;
+    };
+  const first = canonical(scanDataset.label_a || els.labelA.value, axis) || (axis === "horizontal" ? "LEFT" : "UP");
+  let second = canonical(scanDataset.label_b || els.labelB.value, axis);
+  if (!second || second === first) second = scanOppositeForDisplay(first, axis);
+  return {
+    axis,
+    first,
+    second,
+    firstLabel: scanOppositeForDisplay(first, axis) + " → " + first,
+    secondLabel: scanOppositeForDisplay(second, axis) + " → " + second,
+  };
+}
+
+function scanPhaseDisplay(label) {
+  const key = String(label || "");
+  const directions = scanPassDirections();
+  if (key === "UP_TO_DOWN" || key === "DOWN") return directions.firstLabel;
+  if (key === "DOWN_TO_UP" || key === "UP") return directions.secondLabel;
+  return key.replaceAll("_", " ");
+}
+
 function scanProfileTraces(samples) {
   const groups = new Map();
   for (const sample of samples) {
@@ -289,10 +356,10 @@ function scanProfileTraces(samples) {
     y: points.map((sample) => scanNumber(sample.diff_mv, 0)),
     type: "scatter",
     mode: "lines+markers",
-    name: label.replaceAll("_", " "),
+    name: scanPhaseDisplay(label),
     line: { color: colors[label] || "#d2a8ff", width: 2 },
     marker: { color: colors[label] || "#d2a8ff", size: 4 },
-    hovertemplate: label.replaceAll("_", " ") + "<br>%{x:.3f} s<br>%{y:.1f} mV<extra></extra>",
+    hovertemplate: scanPhaseDisplay(label) + "<br>%{x:.3f} s<br>%{y:.1f} mV<extra></extra>",
   }));
 }
 
@@ -322,18 +389,21 @@ function renderScanAggregate(samples, analysis) {
     : Object.keys(peaks).sort((a, b) => peaks[b] - peaks[a])[0];
   const best = scanNumber(analysis && analysis.best_mv, scanNumber(peaks[bestPhase], 0));
   const mode = scanDataset.mode || "LEGACY";
+  const firstPass = scanPhaseDisplay("UP_TO_DOWN");
+  const secondPass = scanPhaseDisplay("DOWN_TO_UP");
+  const bestLabel = bestPhase ? scanPhaseDisplay(bestPhase) : "";
   const rows = [
     ["MODE", mode.replaceAll("_", " ")],
     ["STEPS / PASS", String(scanNumber(scanDataset.pass_steps, 0))],
-    ["UP > DOWN", formatV(peaks.UP_TO_DOWN ?? peaks.DOWN ?? 0)],
-    ["DOWN > UP", formatV(peaks.DOWN_TO_UP ?? peaks.UP ?? 0)],
-    ["BEST PEAK", formatV(best) + (bestPhase ? " (" + bestPhase.replaceAll("_", " ") + ")" : "")],
+    [firstPass, formatV(peaks.UP_TO_DOWN ?? peaks.DOWN ?? 0)],
+    [secondPass, formatV(peaks.DOWN_TO_UP ?? peaks.UP ?? 0)],
+    ["BEST PEAK", formatV(best) + (bestLabel ? " (" + bestLabel + ")" : "")],
     ["RECOVERY TARGET", formatV(best)],
   ];
   renderSummaryRows(rows);
   renderSummaryRows([
-    ["UP > DOWN", formatV(peaks.UP_TO_DOWN ?? peaks.DOWN ?? 0)],
-    ["DOWN > UP", formatV(peaks.DOWN_TO_UP ?? peaks.UP ?? 0)],
+    [firstPass, formatV(peaks.UP_TO_DOWN ?? peaks.DOWN ?? 0)],
+    [secondPass, formatV(peaks.DOWN_TO_UP ?? peaks.UP ?? 0)],
     ["BEST", formatV(best)],
   ], els.scanDiffMini);
 }
@@ -382,6 +452,9 @@ function renderScanSummary(samples, analysis) {
   const rows = [
     ["STATE", scanRunning ? "SCANNING" : "IDLE"],
     ["SCAN", scanDataset.scan_id ? "#" + scanDataset.scan_id : "none"],
+    ["AXIS", scanDataset.axis === "horizontal" ? "HORIZONTAL" : "VERTICAL"],
+    ["DIRECTION", scanDataset.direction || (scanStartLabel && scanTravelLabel ? scanStartLabel + " → " + scanTravelLabel : "not set")],
+    ["ORIGIN", scanDataset.origin || scanTopOrigin || "not set"],
     ["PULSE", widthText(pulse)],
     ["SAMPLES", String(count)],
     ["CYCLES", String(cycles)],
@@ -409,12 +482,16 @@ function renderScanSamples(samples) {
   els.scanSampleBody.innerHTML = "";
   const rows = samples.slice(-500).reverse();
   for (const sample of rows) {
-    const direction = scanNumber(sample.pulse_direction, 0) < 0 ? "UP / B" : "DOWN / A";
+    const directions = scanPassDirections();
+    const pulseA = scanNumber(sample.pulse_direction, 0) >= 0;
+    const label = pulseA ? (scanDataset.label_a || els.labelA.value || "A") : (scanDataset.label_b || els.labelB.value || "B");
+    const travel = pulseA ? directions.first : directions.second;
+    const direction = travel + " / " + label;
     const pass = sample.pass || sample.phase || "";
     const values = [
       (scanNumber(sample.time_ms, 0) / 1000).toFixed(3) + " s",
       String(scanNumber(sample.cycle_index, 0)),
-      String(pass).replaceAll("_", " "),
+      scanPhaseDisplay(pass),
       direction,
       formatV(sample.on_mv),
       formatV(sample.off_mv),
@@ -455,6 +532,146 @@ function renderScan(data) {
   updateScanControls();
 }
 
+function combinedAxisSummary(axisData) {
+  const directions = (axisData && axisData.directions) || [];
+  if (!directions.length) return "no scans";
+  return directions.map((entry) => entry.direction + " peak " + formatV(entry.peak_mv)).join(" · ");
+}
+
+function renderCombinedHeatmap(payload) {
+  if (!els.scanHeatmapChart) return;
+  if (!window.Plotly) {
+    els.scanHeatmapChart.textContent = "Plotly.js unavailable";
+    return;
+  }
+  const axes = (payload && payload.axes) || {};
+  const steps = [];
+  let maxSteps = 1;
+  for (const key of ["horizontal", "vertical"]) {
+    maxSteps = Math.max(maxSteps, scanNumber(axes[key] && axes[key].max_steps, 0));
+  }
+  for (let step = 1; step <= maxSteps; step++) steps.push(step);
+
+  const values = [];
+  for (const key of ["horizontal", "vertical"]) {
+    const rows = (axes[key] && axes[key].rows) || [];
+    for (const row of rows) {
+      for (const value of row.diff_mv || []) {
+        if (value !== null && value !== undefined && Number.isFinite(Number(value))) values.push(Number(value));
+      }
+    }
+  }
+  const low = values.length ? Math.min(...values) : 0;
+  const high = values.length ? Math.max(...values) : 1;
+  const zmin = low === high ? low - 1 : low;
+  const zmax = low === high ? high + 1 : high;
+  const colorscale = [
+    [0, "#0b1c33"],
+    [0.35, "#1f5c8f"],
+    [0.65, "#d1a13b"],
+    [1, "#f0f5ff"],
+  ];
+  const traces = [];
+  const annotations = [];
+  const axisLayout = [
+    { key: "horizontal", label: "HORIZONTAL", xaxis: "x", yaxis: "y", yDomain: [0.56, 1], noteY: 1.02 },
+    { key: "vertical", label: "VERTICAL", xaxis: "x2", yaxis: "y2", yDomain: [0, 0.42], noteY: 0.46 },
+  ];
+
+  for (const config of axisLayout) {
+    const axisData = axes[config.key] || { rows: [], directions: [] };
+    const rows = axisData.rows || [];
+    annotations.push({
+      x: 0.5,
+      y: config.noteY,
+      xref: "paper",
+      yref: "paper",
+      text: config.label + " · " + combinedAxisSummary(axisData),
+      showarrow: false,
+      font: { color: "#9fb3c8", size: 10 },
+    });
+    if (!rows.length) {
+      annotations.push({
+        x: 0.5,
+        y: (config.yDomain[0] + config.yDomain[1]) / 2,
+        xref: "paper",
+        yref: "paper",
+        text: "no " + config.key + " scans recorded",
+        showarrow: false,
+        font: { color: "#52657f", size: 11 },
+      });
+      continue;
+    }
+    const y = rows.map((row) => row.label);
+    const z = [];
+    const customdata = [];
+    for (const row of rows) {
+      const valuesByStep = new Map();
+      for (let index = 0; index < (row.steps || []).length; index++) {
+        valuesByStep.set(scanNumber(row.steps[index], index + 1), row.diff_mv[index]);
+      }
+      z.push(steps.map((step) => valuesByStep.get(step) ?? null));
+      customdata.push(steps.map((step) => {
+        if (!valuesByStep.has(step)) return ["", "", "", 0];
+        return [row.direction, row.mark_origin, row.origin_inferred ? "inferred" : "marked", row.scan_id];
+      }));
+    }
+    traces.push({
+      type: "heatmap",
+      x: steps,
+      y,
+      z,
+      customdata,
+      xaxis: config.xaxis,
+      yaxis: config.yaxis,
+      zmin,
+      zmax,
+      colorscale,
+      showscale: config.key === "horizontal",
+      colorbar: { title: { text: "mV", side: "right" }, thickness: 12, len: 0.35, y: 0.78 },
+      hovertemplate: "%{y}<br>step %{x}<br>%{z:.2f} mV<extra>%{customdata[0]} from %{customdata[1]} (%{customdata[2]})</extra>",
+    });
+  }
+
+  const layout = scanPlotLayout("Directional response by step from marked start", "scan / pass", "steps from marked start", {
+    paper_bgcolor: "#111827",
+    plot_bgcolor: "#0d1117",
+    margin: { l: 170, r: 30, t: 55, b: 45 },
+    xaxis: { domain: [0, 1], anchor: "y", title: { text: "steps from marked start" }, gridcolor: "#1f2937" },
+    yaxis: { domain: [0.56, 1], autorange: "reversed", automargin: true, gridcolor: "#1f2937" },
+    xaxis2: { domain: [0, 1], anchor: "y2", matches: "x", title: { text: "steps from marked start" }, gridcolor: "#1f2937" },
+    yaxis2: { domain: [0, 0.42], autorange: "reversed", automargin: true, gridcolor: "#1f2937" },
+    annotations,
+    showlegend: false,
+  });
+  window.Plotly.react(els.scanHeatmapChart, traces, layout, plotlyConfig);
+
+  if (els.scanHeatmapInfo) {
+    els.scanHeatmapInfo.textContent = (payload && payload.notes && payload.notes[0]) || "steps from marked start";
+  }
+  if (els.scanHeatmapSummary) {
+    const rows = [];
+    for (const key of ["horizontal", "vertical"]) {
+      const axisData = axes[key] || { directions: [] };
+      for (const entry of axisData.directions || []) {
+        rows.push([
+          key.toUpperCase() + " " + entry.direction,
+          formatV(entry.peak_mv) + " peak · best step " + entry.best_step + " · " + entry.sample_count + " samples",
+        ]);
+      }
+    }
+    renderSummaryRows(rows.length ? rows : [["DIRECTIONS", "no scan data"]], els.scanHeatmapSummary);
+  }
+}
+
+async function loadCombinedScans() {
+  try {
+    renderCombinedHeatmap(await api("/api/scans/combined?limit=12"));
+  } catch (error) {
+    els.lastResponse.textContent = error.message;
+  }
+}
+
 async function loadLatestScan() {
   try {
     const list = await api("/api/scans");
@@ -462,21 +679,41 @@ async function loadLatestScan() {
     if (!active) {
       scanRunning = false;
       renderScan(emptyScanDataset());
+      loadCombinedScans();
       return;
     }
     const data = await api("/api/scans/" + active.scan_id + "/analysis");
     scanRunning = Boolean(active.active);
     if (data.top_mark_ms !== null && data.top_mark_ms !== undefined) scanTopMs = Number(data.top_mark_ms);
+    scanTopOrigin = data.top_origin || "";
+    scanStartLabel = data.start_label || "";
+    scanTravelLabel = data.travel_label || "";
+    if (data.axis === "vertical" || data.axis === "horizontal") scanAxisValue = data.axis;
     renderScan(data);
+    loadCombinedScans();
   } catch (error) {
     els.lastResponse.textContent = error.message;
   }
 }
 
-async function startScan() {
+function scanDirectionForMode() {
+  const directions = window.ControlRegistry && window.ControlRegistry.directions
+    ? window.ControlRegistry.directions()
+    : { startA: "DOWN", travelA: "UP", startB: "UP", travelB: "DOWN" };
   const mode = scanNumber(els.scanMode ? els.scanMode.value : 3, 3);
+  const first = mode === 2 ? { start: directions.startB, travel: directions.travelB } :
+    { start: directions.startA, travel: directions.travelA };
+  return { mode, first, directions };
+}
+
+async function startScan() {
+  if (window.ControlRegistry && !window.ControlRegistry.validateDependencies(["scanAxis", "scanMode", "scanSteps"], true)) return;
+  const axis = window.ControlRegistry ? window.ControlRegistry.axis() : (els.scanAxis && els.scanAxis.value === "horizontal" ? "horizontal" : "vertical");
+  const direction = scanDirectionForMode();
   const steps = scanNumber(els.scanSteps ? els.scanSteps.value : 10, 10);
-  await sendCommand("SCAN START " + Math.round(mode) + " " + Math.round(steps));
+  await annotate("SCAN_AXIS", axis);
+  await annotate("SCAN_DIR", axis + "," + direction.first.start + "," + direction.first.travel);
+  await sendCommand("SCAN START " + Math.round(direction.mode) + " " + Math.round(steps));
 }
 
 async function stopScan() {
@@ -484,7 +721,8 @@ async function stopScan() {
 }
 
 async function markScanTop() {
-  await annotate("SCAN_TOP", "top");
+  const direction = scanDirectionForMode();
+  await annotate("SCAN_TOP", direction.first.start);
 }
 
 function renderRecoverySummary(samples) {
@@ -637,6 +875,9 @@ async function loadLatestRecovery() {
 }
 
 async function startRecovery() {
+  if (window.ControlRegistry && !window.ControlRegistry.validateDependencies([
+    "recoverTarget", "recoverGain", "recoverBase", "recoverTol", "recoverMaxSteps", "recoverNoiseSamples",
+  ], true)) return;
   const target = scanNumber(els.recoverTarget ? els.recoverTarget.value : recoveryTargetMv, recoveryTargetMv);
   const gain = scanNumber(els.recoverGain ? els.recoverGain.value : 1, 1);
   const base = scanNumber(els.recoverBase ? els.recoverBase.value : recoveryBaseUs, recoveryBaseUs);
@@ -743,6 +984,7 @@ function setLabels(labels) {
   els.labelPreview.textContent = "A = " + a + "    B = " + b;
   els.pulseAOn.textContent = a + " PULSE";
   els.pulseBOn.textContent = b + " PULSE";
+  if (window.ControlRegistry) window.ControlRegistry.refreshScanLabels();
 }
 
 function updateManualDisabled(connected) {
@@ -846,6 +1088,10 @@ function clearRecordedData() {
   scanStartMs = null;
   scanRunning = false;
   scanTopMs = null;
+  scanTopOrigin = "";
+  scanStartLabel = "";
+  scanTravelLabel = "";
+  scanAxisValue = "vertical";
   ledOn = false;
   recoveryDataset = emptyRecoveryDataset();
   recoverySourceSamples = [];
@@ -872,6 +1118,7 @@ function clearRecordedData() {
     fftTimer = null;
   }
   fftPayload = null;
+  renderCombinedHeatmap(null);
   drawReadings();
   drawAnalysis();
   drawVoltage();
@@ -983,6 +1230,11 @@ function applyState(state) {
   els.status.textContent = state.status || "IDLE";
   if (state.scan) scanRunning = Boolean(state.scan.active);
   if (state.scan_top_ms !== undefined && state.scan_top_ms !== null) scanTopMs = Number(state.scan_top_ms);
+  scanTopOrigin = state.scan_top_origin || "";
+  scanStartLabel = state.scan_start_label || "";
+  scanTravelLabel = state.scan_travel_label || "";
+  if (state.scan && state.scan.axis) scanAxisValue = state.scan.axis;
+  else if (state.scan_axis) scanAxisValue = state.scan_axis;
   updateScanControls();
   els.diff.textContent = formatV(state.diff_mv);
   els.max.textContent = formatV(state.max_mv);
@@ -1089,9 +1341,17 @@ function handleEvent(event, initial) {
     applySamplingFields(fields);
   } else if (event.type === "ACFG") {
     applyAutoConfigFields(fields);
+  } else if (event.type === "SCAN_AXIS") {
+    if (fields.axis === "vertical" || fields.axis === "horizontal") scanAxisValue = fields.axis;
+  } else if (event.type === "SCAN_DIR") {
+    if (fields.axis === "vertical" || fields.axis === "horizontal") scanAxisValue = fields.axis;
+    scanStartLabel = fields.start || "";
+    scanTravelLabel = fields.travel || "";
   } else if (event.type === "SCAN_TOP") {
     scanTopMs = scanNumber(fields.ms, 0);
+    scanTopOrigin = fields.origin || "";
     scanDataset.top_mark_ms = scanTopMs;
+    scanDataset.top_origin = scanTopOrigin;
     if (!initial) renderScan();
   } else if (event.type === "SCAN_START") {
     const startMs = scanNumber(fields.ms, 0);
@@ -1099,12 +1359,17 @@ function handleEvent(event, initial) {
     scanRunning = true;
     scanDataset = {
       scan_id: scanNumber(fields.scan_id, 0),
-      axis: "vertical",
+      axis: scanAxisValue,
       pulse_width_us: scanNumber(fields.pulse_us, 0),
       mode_id: scanNumber(fields.mode_id, 0),
       mode: fields.mode || "LEGACY",
       pass_steps: scanNumber(fields.pass_steps, 0),
       top_mark_ms: scanTopMs,
+      top_origin: scanTopOrigin,
+      start_label: scanStartLabel,
+      travel_label: scanTravelLabel,
+      direction: scanStartLabel && scanTravelLabel ? scanStartLabel + " → " + scanTravelLabel : "",
+      origin: scanTopOrigin,
       started_ms: startMs,
       ended_ms: null,
       duration_ms: 0,
@@ -1120,12 +1385,17 @@ function handleEvent(event, initial) {
       scanRunning = true;
       scanDataset = {
         scan_id: sampleId,
-        axis: "vertical",
+        axis: scanAxisValue,
         pulse_width_us: scanNumber(fields.pulse_us, 0),
         mode_id: scanNumber(fields.mode_id, 0),
         mode: fields.mode || "LEGACY",
         pass_steps: scanNumber(fields.pass_steps, 0),
         top_mark_ms: scanTopMs,
+        top_origin: scanTopOrigin,
+        start_label: scanStartLabel,
+        travel_label: scanTravelLabel,
+        direction: scanStartLabel && scanTravelLabel ? scanStartLabel + " → " + scanTravelLabel : "",
+        origin: scanTopOrigin,
         started_ms: sampleMs,
         ended_ms: null,
         duration_ms: 0,
@@ -1159,6 +1429,7 @@ function handleEvent(event, initial) {
     if (!initial) {
       renderScan();
       refreshRecoveryTarget();
+      loadCombinedScans();
     }
   } else if (event.type === "LED") {
     ledOn = Boolean(fields.on);
@@ -2048,9 +2319,6 @@ els.sendCommand.addEventListener("click", () => sendCommand());
 els.commandInput.addEventListener("keydown", (event) => {
   if (event.key === "Enter") sendCommand();
 });
-for (const button of document.querySelectorAll("button[data-cmd]")) {
-  button.addEventListener("click", () => sendCommand(button.dataset.cmd));
-}
 for (const tab of els.tabs) {
   tab.addEventListener("click", () => {
     for (const item of els.tabs) item.classList.toggle("active", item === tab);

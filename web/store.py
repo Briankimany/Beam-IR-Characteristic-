@@ -78,9 +78,17 @@ class SessionStore:
             "last_scan_sample": None,
             "last_scan_end": None,
             "scan_top_ms": None,
+            "scan_top_origin": "",
+            "scan_start_label": "",
+            "scan_travel_label": "",
+            "scan_axis": "vertical",
             "scan": {
                 "active": False,
                 "id": 0,
+                "axis": "vertical",
+                "top_mark_origin": "",
+                "start_label": "",
+                "travel_label": "",
                 "pulse_us": 0,
                 "phase": None,
                 "pass": "",
@@ -232,13 +240,23 @@ class SessionStore:
             duration_ms = max(0, last_ms - start_ms)
             return {
                 "scan_id": value,
-                "axis": "vertical",
+                "axis": record.get("axis", self._state["scan_axis"]),
                 "pulse_width_us": _as_int(record.get("pulse_us")),
                 "mode_id": _as_int(record.get("mode_id")),
                 "mode": record.get("mode", "LEGACY"),
                 "pass_steps": _as_int(record.get("pass_steps")),
                 "top_set_manually": self._state["scan_top_ms"] is not None,
                 "top_mark_ms": record.get("top_ms") if record.get("top_ms") is not None else self._state["scan_top_ms"],
+                "top_origin": record.get("top_origin") or self._state["scan_top_origin"],
+                "start_label": record.get("start_label") or self._state["scan_start_label"],
+                "travel_label": record.get("travel_label") or self._state["scan_travel_label"],
+                "label_a": self._state["labels"].get("pulse_a", ""),
+                "label_b": self._state["labels"].get("pulse_b", ""),
+                "direction": (record.get("start_label") or self._state["scan_start_label"]) + " → " +
+                             (record.get("travel_label") or self._state["scan_travel_label"]) if
+                             (record.get("start_label") or self._state["scan_start_label"]) and
+                             (record.get("travel_label") or self._state["scan_travel_label"]) else "",
+                "origin": record.get("top_origin") or self._state["scan_top_origin"],
                 "started_ms": start_ms,
                 "ended_ms": end_ms,
                 "duration_ms": duration_ms,
@@ -320,6 +338,7 @@ class SessionStore:
         with self._lock:
             labels = dict(self._state["labels"])
             manual = dict(self._state["manual"])
+            scan_axis = self._state["scan_axis"]
             self._history.clear()
             self._scans.clear()
             self._recoveries.clear()
@@ -327,6 +346,8 @@ class SessionStore:
             self._state = self._default_state()
             self._state["labels"] = labels
             self._state["manual"] = manual
+            self._state["scan_axis"] = scan_axis
+            self._state["scan"]["axis"] = scan_axis
             self._raw_file.seek(0)
             self._raw_file.truncate()
             self._raw_file.flush()
@@ -413,20 +434,52 @@ class SessionStore:
                     self._state["labels"][key] = fields.get("value", "")
             elif event_type == "NOTE":
                 self._state["last_note"] = fields.get("text", "")
+            elif event_type == "SCAN_AXIS":
+                axis = fields.get("axis", "vertical")
+                if axis not in ("vertical", "horizontal"):
+                    axis = "vertical"
+                self._state["scan_axis"] = axis
+                self._state["scan"]["axis"] = axis
             elif event_type == "SCAN_TOP":
                 top_ms = _as_int(fields.get("ms"))
+                origin = str(fields.get("origin", "")).strip().upper()
+                if origin not in ("LEFT", "RIGHT", "UP", "DOWN"):
+                    origin = ""
                 if top_ms > 1_000_000_000_000:
                     offset = self._firmware_clock_offset_ms()
                     if offset is not None:
                         top_ms = round(float(event["epoch"]) * 1000.0 - offset)
                         fields["ms"] = top_ms
-                        fields["raw"] = f"SCAN_TOP,{top_ms}"
-                        event["raw"] = f"SCAN_TOP,{top_ms}"
+                        fields["raw"] = f"SCAN_TOP,{top_ms},{origin}"
+                        event["raw"] = f"SCAN_TOP,{top_ms},{origin}"
                 self._state["scan_top_ms"] = top_ms
+                self._state["scan_top_origin"] = origin
                 self._state["scan"]["top_mark_ms"] = top_ms
+                self._state["scan"]["top_mark_origin"] = origin
                 current_scan_id = _as_int(self._state["scan"].get("id"))
                 if current_scan_id and current_scan_id in self._scans and self._state["scan"].get("active"):
                     self._scans[current_scan_id]["top_ms"] = top_ms
+                    self._scans[current_scan_id]["top_origin"] = origin
+            elif event_type == "SCAN_DIR":
+                axis = fields.get("axis", "vertical")
+                if axis not in ("vertical", "horizontal"):
+                    axis = "vertical"
+                start = str(fields.get("start", "")).strip().upper()
+                travel = str(fields.get("travel", "")).strip().upper()
+                valid = ("UP", "DOWN") if axis == "vertical" else ("LEFT", "RIGHT")
+                start = start if start in valid else ""
+                travel = travel if travel in valid else ""
+                if start and travel and start != travel:
+                    self._state["scan_axis"] = axis
+                    self._state["scan"]["axis"] = axis
+                    self._state["scan_start_label"] = start
+                    self._state["scan_travel_label"] = travel
+                    self._state["scan"]["start_label"] = start
+                    self._state["scan"]["travel_label"] = travel
+                    current_scan_id = _as_int(self._state["scan"].get("id"))
+                    if current_scan_id and current_scan_id in self._scans and self._state["scan"].get("active"):
+                        self._scans[current_scan_id]["start_label"] = start
+                        self._scans[current_scan_id]["travel_label"] = travel
 
         elif event_type == "MODE":
             self._state["mode_id"] = fields.get("mode_id", 0)
@@ -499,12 +552,16 @@ class SessionStore:
             scan_id = _as_int(fields.get("scan_id"))
             self._scans[scan_id] = {
                 "id": scan_id,
+                "axis": self._state["scan_axis"],
                 "start_ms": _as_int(fields.get("ms")),
                 "pulse_us": _as_int(fields.get("pulse_us")),
                 "mode_id": _as_int(fields.get("mode_id")),
                 "mode": fields.get("mode", "LEGACY"),
                 "pass_steps": _as_int(fields.get("pass_steps")),
                 "top_ms": self._state["scan_top_ms"],
+                "top_origin": self._state["scan_top_origin"],
+                "start_label": self._state["scan_start_label"],
+                "travel_label": self._state["scan_travel_label"],
                 "samples": [],
                 "end_ms": None,
                 "reason": None,
@@ -516,6 +573,7 @@ class SessionStore:
             self._state["scan"] = {
                 "active": True,
                 "id": scan_id,
+                "axis": self._state["scan_axis"],
                 "pulse_us": _as_int(fields.get("pulse_us")),
                 "phase": None,
                 "pass": "",
@@ -526,6 +584,9 @@ class SessionStore:
                 "cycle_index": 0,
                 "sample_count": 0,
                 "top_mark_ms": self._state["scan_top_ms"],
+                "top_mark_origin": self._state["scan_top_origin"],
+                "start_label": self._state["scan_start_label"],
+                "travel_label": self._state["scan_travel_label"],
             }
 
         elif event_type == "SCAN_SAMPLE":

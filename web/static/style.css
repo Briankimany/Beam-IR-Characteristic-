@@ -73,6 +73,12 @@ button:disabled {
   cursor: not-allowed;
 }
 
+.scan-mode-buttons button.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text-strong);
+}
+
 input,
 select {
   width: 100%;
@@ -86,6 +92,12 @@ select {
 
 input::placeholder {
   color: #5e6e85;
+}
+
+.invalid,
+[aria-invalid="true"] {
+  border-color: var(--red);
+  box-shadow: 0 0 0 1px rgba(255, 125, 138, 0.18);
 }
 
 :focus-visible {
@@ -731,7 +743,7 @@ tbody tr:hover td {
   display: grid;
   flex: 1;
   grid-template-columns: minmax(270px, 0.8fr) minmax(0, 1.4fr);
-  grid-template-rows: minmax(210px, 1fr) minmax(170px, 0.8fr) minmax(140px, 0.6fr);
+  grid-template-rows: minmax(190px, 1fr) minmax(150px, 0.7fr) minmax(190px, 0.9fr) minmax(130px, 0.5fr);
   gap: var(--space);
   min-height: 0;
 }
@@ -756,9 +768,16 @@ tbody tr:hover td {
   flex-direction: column;
 }
 
-.scan-samples {
+.scan-heatmap {
   grid-column: 1 / -1;
   grid-row: 3;
+  display: flex;
+  flex-direction: column;
+}
+
+.scan-samples {
+  grid-column: 1 / -1;
+  grid-row: 4;
   min-height: 0;
 }
 

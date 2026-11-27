@@ -337,6 +337,24 @@ def parse_line(line: SerialLine) -> dict[str, Any]:
                 event["fields"]["ms"] = int(parts[1]) if len(parts) >= 2 else 0
             except ValueError:
                 event["fields"]["ms"] = 0
+            origin = parts[2].strip().upper() if len(parts) >= 3 else ""
+            event["fields"]["origin"] = origin if origin in ("LEFT", "RIGHT", "UP", "DOWN") else ""
+        elif event["type"] == "SCAN_AXIS" and len(parts) >= 2:
+            axis = parts[1].strip().lower()
+            event["fields"]["axis"] = axis if axis in ("vertical", "horizontal") else "vertical"
+        elif event["type"] == "SCAN_DIR" and len(parts) >= 2:
+            axis = parts[1].strip().lower()
+            if axis not in ("vertical", "horizontal"):
+                axis = "vertical"
+            details = parts[2].split(",") if len(parts) >= 3 else []
+            start = details[0].strip().upper() if len(details) >= 1 else ""
+            travel = details[1].strip().upper() if len(details) >= 2 else ""
+            valid = ("UP", "DOWN") if axis == "vertical" else ("LEFT", "RIGHT")
+            event["fields"]["axis"] = axis
+            event["fields"]["start"] = start if start in valid else ""
+            event["fields"]["travel"] = travel if travel in valid else ""
+            if event["fields"]["start"] and event["fields"]["travel"]:
+                event["fields"]["direction"] = event["fields"]["start"] + " → " + event["fields"]["travel"]
         return event
 
     parts = line.raw.split(",")

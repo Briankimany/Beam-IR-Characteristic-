@@ -12,6 +12,7 @@ from scipy.signal.windows import hann
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
+from combined_scan import combine_scans
 from serial_manager import SerialLine, SerialManager
 from store import SessionStore
 
@@ -24,7 +25,7 @@ manager = SerialManager()
 @app.after_request
 def apply_cache_headers(response: Response) -> Response:
     if request.path.startswith("/static/"):
-        response.headers["Cache-Control"] = "public, max-age=3600"
+        response.headers["Cache-Control"] = "no-store"
     elif request.path == "/" or request.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
@@ -208,7 +209,27 @@ def annotation() -> Response:
     elif kind == "SCAN_TOP":
         epoch_ms = int(time.time() * 1000)
         firmware_ms = store.firmware_clock_ms()
-        raw = f"SCAN_TOP,{firmware_ms if firmware_ms is not None else epoch_ms}"
+        timestamp = firmware_ms if firmware_ms is not None else epoch_ms
+        origin = _clean_annotation(value, 16).upper()
+        if origin not in ("LEFT", "RIGHT", "UP", "DOWN"):
+            origin = ""
+        raw = f"SCAN_TOP,{timestamp},{origin}"
+    elif kind == "SCAN_AXIS":
+        axis = _clean_annotation(value, 16).lower()
+        if axis not in ("vertical", "horizontal"):
+            return jsonify({"ok": False, "error": "invalid scan axis"}), 400
+        raw = f"SCAN_AXIS,{axis}"
+    elif kind == "SCAN_DIR":
+        fields = [part.strip() for part in str(value).split(",")]
+        if len(fields) != 3:
+            return jsonify({"ok": False, "error": "invalid scan direction"}), 400
+        axis = _clean_annotation(fields[0], 16).lower()
+        start = _clean_annotation(fields[1], 16).upper()
+        travel = _clean_annotation(fields[2], 16).upper()
+        valid = ("UP", "DOWN") if axis == "vertical" else ("LEFT", "RIGHT") if axis == "horizontal" else ()
+        if axis not in ("vertical", "horizontal") or start not in valid or travel not in valid or start == travel:
+            return jsonify({"ok": False, "error": "invalid scan direction"}), 400
+        raw = f"SCAN_DIR,{axis},{start},{travel}"
     else:
         return jsonify({"ok": False, "error": "invalid annotation type"}), 400
 
@@ -259,21 +280,52 @@ def fft_data() -> Response:
 @app.get("/api/scans")
 def scans() -> Response:
     rows = []
+    state = store.state()
     for scan_id in store.scan_ids():
         data = store.scan_dataset(scan_id)
         if not data:
             continue
         rows.append({
             "scan_id": scan_id,
-            "active": store.state()["scan"]["active"] and store.state()["scan"]["id"] == scan_id,
+            "active": state["scan"]["active"] and state["scan"]["id"] == scan_id,
+            "axis": data["axis"],
             "sample_count": data["sample_count"],
             "pulse_width_us": data["pulse_width_us"],
             "duration_ms": data["duration_ms"],
             "mode_id": data["mode_id"],
             "mode": data["mode"],
             "pass_steps": data["pass_steps"],
+            "direction": data["direction"],
+            "origin": data["origin"],
         })
     return jsonify({"scans": rows})
+
+
+@app.get("/api/scans/combined")
+def combined_scans() -> Response:
+    ids_value = request.args.get("ids", "").strip()
+    ids = []
+    if ids_value:
+        for part in ids_value.split(","):
+            try:
+                scan_id = int(part.strip())
+            except ValueError:
+                continue
+            if scan_id not in ids:
+                ids.append(scan_id)
+    else:
+        try:
+            limit = int(request.args.get("limit", 12))
+        except ValueError:
+            limit = 12
+        ids = store.scan_ids()[:max(1, min(limit, 50))]
+    datasets = []
+    for scan_id in ids:
+        data = store.scan_dataset(scan_id)
+        if data and data["sample_count"]:
+            datasets.append(data)
+    datasets.reverse()
+    return jsonify(combine_scans(datasets))
 
 
 @app.get("/api/scans/current")
