@@ -19,8 +19,8 @@ void telemetryScanStart(unsigned long ms, uint16_t scanId, uint32_t pulseUs, uin
 void telemetryScanSample(unsigned long ms, uint16_t scanId, uint32_t cycle, uint8_t phase, int dir, uint32_t pulseUs, unsigned long captureId, uint8_t passId);
 void telemetryScanEnd(unsigned long ms, uint16_t scanId, uint8_t reason, uint32_t sampleCount);
 void telemetryLed(unsigned long ms, bool on);
-void telemetryRecoverStart(unsigned long ms, uint16_t recoverId, float targetMv, float gain, uint32_t baseUs, float tolMv, uint16_t maxSteps, uint8_t noiseSamples);
-void telemetryRecoverStep(unsigned long ms, uint16_t recoverId, uint16_t step, int dir, uint32_t pulseUs, unsigned long captureId, long diffMv, long errorMv, uint16_t overshootCount);
+void telemetryRecoverStart(unsigned long ms, uint16_t recoverId, float targetMv, float kp, float upDutyPct, float downDutyPct, float tolMv, uint16_t maxSteps, uint8_t filterSamples, float ki, float kd, uint16_t intervalMs, uint8_t stableSteps);
+void telemetryRecoverStep(unsigned long ms, uint16_t recoverId, uint16_t step, int dir, uint32_t periodUs, uint32_t pulseUs, unsigned long captureId, long diffMv, long errorMv, uint16_t overshootCount, long filteredMv, long pTermPct, long iTermPct, long dTermPct, uint8_t outputDutyPct, uint8_t stableCount, uint8_t state);
 void telemetryRecoverEnd(unsigned long ms, uint16_t recoverId, uint8_t reason, uint16_t steps, unsigned long captureId, float diffV, uint16_t overshootCount);
 void telemetryBest(unsigned long ms, float bestV, long bestPosUs, long posUs);
 void telemetryMax(unsigned long ms, float v);

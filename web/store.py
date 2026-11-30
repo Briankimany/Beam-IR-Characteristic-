@@ -25,6 +25,14 @@ def _as_int(value: Any) -> int:
         return 0
 
 
+def _as_float(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if number == number else 0.0
+
+
 class SessionStore:
     def __init__(self, log_dir: str = "logs", history_limit: int = 20000):
         self._lock = threading.RLock()
@@ -108,13 +116,22 @@ class SessionStore:
                 "active": False,
                 "id": 0,
                 "pulse_us": 0,
+                "period_us": 0,
+                "duty_pct": 0,
                 "step_count": 0,
                 "target_mv": 0,
+                "kp": 0,
                 "gain": 0,
-                "base_us": 0,
+                "ki": 0,
+                "kd": 0,
+                "up_duty_pct": 0,
+                "down_duty_pct": 0,
                 "tol_mv": 0,
                 "max_steps": 0,
+                "filter_samples": 0,
                 "noise_samples": 0,
+                "interval_ms": 0,
+                "stable_steps": 0,
                 "overshoot_count": 0,
                 "reason": None,
                 "reason_name": None,
@@ -305,10 +322,20 @@ class SessionStore:
                     "time_ms": max(0, ms - start_ms),
                     "step": _as_int(sample.get("step")),
                     "pulse_direction": _as_int(sample.get("dir")),
+                    "period_us": _as_int(sample.get("period_us")),
                     "pulse_us": _as_int(sample.get("pulse_us")),
                     "capture_id": _as_int(sample.get("capture_id")),
                     "diff_mv": _as_int(sample.get("diff_mv")),
+                    "filtered_mv": _as_int(sample.get("filtered_mv")),
                     "error_mv": _as_int(sample.get("error_mv")),
+                    "p_term_pct": _as_float(sample.get("p_term_pct")),
+                    "i_term_pct": _as_float(sample.get("i_term_pct")),
+                    "d_term_pct": _as_float(sample.get("d_term_pct")),
+                    "output_duty_pct": _as_float(sample.get("output_duty_pct")),
+                    "output_us": _as_int(sample.get("output_us", sample.get("pulse_us"))),
+                    "stable_count": _as_int(sample.get("stable_count")),
+                    "state": sample.get("state"),
+                    "state_name": sample.get("state_name"),
                     "overshoot_count": _as_int(sample.get("overshoot_count")),
                 })
             end_ms = record.get("end_ms")
@@ -322,11 +349,18 @@ class SessionStore:
                 "ended_ms": end_ms,
                 "duration_ms": max(0, last_ms - start_ms),
                 "target_mv": _as_int(record.get("target_mv")),
-                "gain": record.get("gain", 0),
-                "base_us": _as_int(record.get("base_us")),
+                "kp": _as_float(record.get("kp", record.get("gain", 0))),
+                "gain": _as_float(record.get("gain", record.get("kp", 0))),
+                "ki": _as_float(record.get("ki", 0)),
+                "kd": _as_float(record.get("kd", 0)),
+                "up_duty_pct": _as_float(record.get("up_duty_pct")),
+                "down_duty_pct": _as_float(record.get("down_duty_pct")),
                 "tol_mv": _as_int(record.get("tol_mv")),
                 "max_steps": _as_int(record.get("max_steps")),
-                "noise_samples": _as_int(record.get("noise_samples")),
+                "filter_samples": _as_int(record.get("filter_samples", record.get("noise_samples", 0))),
+                "noise_samples": _as_int(record.get("noise_samples", record.get("filter_samples", 0))),
+                "interval_ms": _as_int(record.get("interval_ms", 20)),
+                "stable_steps": _as_int(record.get("stable_steps", 3)),
                 "overshoot_count": _as_int(record.get("overshoot_count")),
                 "reason": record.get("reason"),
                 "reason_name": record.get("reason_name"),
@@ -640,15 +674,25 @@ class SessionStore:
 
         elif event_type == "RECOVER_START":
             recover_id = _as_int(fields.get("recover_id"))
+            kp = fields.get("kp", fields.get("gain", 0))
+            up_duty = _as_float(fields.get("up_duty_pct"))
+            down_duty = _as_float(fields.get("down_duty_pct"))
             self._recoveries[recover_id] = {
                 "id": recover_id,
                 "start_ms": _as_int(fields.get("ms")),
                 "target_mv": _as_int(fields.get("target_mv")),
-                "gain": fields.get("gain", 0),
-                "base_us": _as_int(fields.get("base_us")),
+                "kp": kp,
+                "gain": fields.get("gain", kp),
+                "ki": fields.get("ki", 0),
+                "kd": fields.get("kd", 0),
+                "up_duty_pct": up_duty,
+                "down_duty_pct": down_duty,
                 "tol_mv": _as_int(fields.get("tol_mv")),
                 "max_steps": _as_int(fields.get("max_steps")),
-                "noise_samples": _as_int(fields.get("noise_samples")),
+                "filter_samples": _as_int(fields.get("filter_samples", fields.get("noise_samples", 0))),
+                "noise_samples": _as_int(fields.get("noise_samples", fields.get("filter_samples", 0))),
+                "interval_ms": _as_int(fields.get("interval_ms", 20)),
+                "stable_steps": _as_int(fields.get("stable_steps", 3)),
                 "overshoot_count": 0,
                 "samples": [],
                 "end_ms": None,
@@ -661,14 +705,23 @@ class SessionStore:
             self._state["recover"] = {
                 "active": True,
                 "id": recover_id,
-                "pulse_us": _as_int(fields.get("base_us")),
+                "pulse_us": int(up_duty * 1000.0 + 0.5),
+                "period_us": 100000,
+                "duty_pct": up_duty,
                 "step_count": 0,
                 "target_mv": _as_int(fields.get("target_mv")),
-                "gain": fields.get("gain", 0),
-                "base_us": _as_int(fields.get("base_us")),
+                "kp": kp,
+                "gain": fields.get("gain", kp),
+                "ki": fields.get("ki", 0),
+                "kd": fields.get("kd", 0),
+                "up_duty_pct": up_duty,
+                "down_duty_pct": down_duty,
                 "tol_mv": _as_int(fields.get("tol_mv")),
                 "max_steps": _as_int(fields.get("max_steps")),
-                "noise_samples": _as_int(fields.get("noise_samples")),
+                "filter_samples": _as_int(fields.get("filter_samples", fields.get("noise_samples", 0))),
+                "noise_samples": _as_int(fields.get("noise_samples", fields.get("filter_samples", 0))),
+                "interval_ms": _as_int(fields.get("interval_ms", 20)),
+                "stable_steps": _as_int(fields.get("stable_steps", 3)),
                 "overshoot_count": 0,
                 "reason": None,
                 "reason_name": None,
@@ -681,11 +734,18 @@ class SessionStore:
                 "id": recover_id,
                 "start_ms": 0,
                 "target_mv": 0,
+                "kp": 0,
                 "gain": 0,
-                "base_us": 0,
+                "ki": 0,
+                "kd": 0,
+                "up_duty_pct": 0,
+                "down_duty_pct": 0,
                 "tol_mv": 0,
                 "max_steps": 0,
+                "filter_samples": 0,
                 "noise_samples": 0,
+                "interval_ms": 20,
+                "stable_steps": 3,
                 "overshoot_count": 0,
                 "samples": [],
                 "end_ms": None,
@@ -699,8 +759,14 @@ class SessionStore:
             recover_state["active"] = True
             recover_state["id"] = recover_id
             recover_state["pulse_us"] = _as_int(fields.get("pulse_us"))
+            recover_state["period_us"] = _as_int(fields.get("period_us"))
+            recover_state["duty_pct"] = _as_float(fields.get("output_duty_pct"))
             recover_state["step_count"] = len(record["samples"])
             recover_state["diff_mv"] = _as_int(fields.get("diff_mv"))
+            recover_state["filtered_mv"] = _as_int(fields.get("filtered_mv"))
+            recover_state["error_mv"] = _as_int(fields.get("error_mv"))
+            recover_state["state"] = fields.get("state_name")
+            recover_state["stable_count"] = _as_int(fields.get("stable_count"))
             recover_state["overshoot_count"] = _as_int(fields.get("overshoot_count"))
 
         elif event_type == "RECOVER_END":
@@ -709,11 +775,18 @@ class SessionStore:
                 "id": recover_id,
                 "start_ms": 0,
                 "target_mv": 0,
+                "kp": 0,
                 "gain": 0,
-                "base_us": 0,
+                "ki": 0,
+                "kd": 0,
+                "up_duty_pct": 0,
+                "down_duty_pct": 0,
                 "tol_mv": 0,
                 "max_steps": 0,
+                "filter_samples": 0,
                 "noise_samples": 0,
+                "interval_ms": 20,
+                "stable_steps": 3,
                 "overshoot_count": 0,
                 "samples": [],
                 "end_ms": None,

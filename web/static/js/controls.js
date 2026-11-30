@@ -15,11 +15,16 @@ const controlRules = {
   scanMode: { label: "Scan mode", type: "number", min: 1, max: 3, integer: true },
   scanSteps: { label: "Steps per pass", type: "number", min: 1, max: 200, integer: true, message: "Steps per pass must be 1-200" },
   recoverTarget: { label: "Target", type: "number", min: 1 },
-  recoverGain: { label: "Gain K", type: "number", min: 0.01, max: 10 },
-  recoverBase: { label: "Base pulse", type: "number", min: 100, max: 50000 },
+  recoverGain: { label: "Kp (% duty/V)", type: "number", min: 0, max: 10 },
+  recoverKi: { label: "Ki (% duty/V·s)", type: "number", min: 0, max: 10 },
+  recoverKd: { label: "Kd (% duty·s/V)", type: "number", min: 0, max: 10 },
+  recoverUpDuty: { label: "Up initial duty", type: "number", min: 0, max: 100 },
+  recoverDownDuty: { label: "Down initial duty", type: "number", min: 0, max: 100 },
   recoverTol: { label: "Tolerance", type: "number", min: 0 },
-  recoverMaxSteps: { label: "Max steps", type: "number", min: 1, max: 1000, integer: true },
-  recoverNoiseSamples: { label: "Noise samples", type: "number", min: 1, max: 20, integer: true },
+  recoverMaxSteps: { label: "Max steps", type: "number", min: 1, max: 1000 },
+  recoverNoiseSamples: { label: "Filter samples", type: "number", min: 1, max: 20, integer: true },
+  recoverInterval: { label: "Interval", type: "number", min: 0, max: 1000, integer: true },
+  recoverStable: { label: "Stable steps", type: "number", min: 1, max: 20, integer: true },
 }
 
 const commandRules = {

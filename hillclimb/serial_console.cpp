@@ -242,38 +242,63 @@ static void handle(char *cmd) {
       char *a4 = strtok(NULL, " ");
       char *a5 = strtok(NULL, " ");
       char *a6 = strtok(NULL, " ");
-      if (a1 == NULL || a2 == NULL || a3 == NULL) {
+      char *a7 = strtok(NULL, " ");
+      char *a8 = strtok(NULL, " ");
+      char *a9 = strtok(NULL, " ");
+      char *a10 = strtok(NULL, " ");
+      char *a11 = strtok(NULL, " ");
+      if (a1 == NULL || a2 == NULL || a3 == NULL || a4 == NULL) {
         telemetryErr(ackText);
       } else {
         char *end = NULL;
         double targetValue = strtod(a1, &end);
         bool argsValid = a1 != end && *end == '\0';
         end = NULL;
-        double gainValue = strtod(a2, &end);
+        double kpValue = strtod(a2, &end);
         argsValid = argsValid && a2 != end && *end == '\0';
-        char *baseEnd = NULL;
-        unsigned long baseValue = strtoul(a3, &baseEnd, 10);
-        argsValid = argsValid && a3 != baseEnd && *baseEnd == '\0';
+        end = NULL;
+        double upDutyValue = strtod(a3, &end);
+        argsValid = argsValid && a3 != end && *end == '\0';
+        end = NULL;
+        double downDutyValue = strtod(a4, &end);
+        argsValid = argsValid && a4 != end && *end == '\0';
         double toleranceValue = 5.0;
-        if (a4 != NULL) {
+        if (a5 != NULL) {
           end = NULL;
-          toleranceValue = strtod(a4, &end);
-          argsValid = argsValid && a4 != end && *end == '\0';
+          toleranceValue = strtod(a5, &end);
+          argsValid = argsValid && a5 != end && *end == '\0';
         }
         char *stepsEnd = NULL;
-        unsigned long maxStepsValue = a5 != NULL ? strtoul(a5, &stepsEnd, 10) : 120;
-        if (a5 != NULL) argsValid = argsValid && a5 != stepsEnd && *stepsEnd == '\0';
-        char *noiseEnd = NULL;
-        unsigned long noiseSamplesValue = a6 != NULL ? strtoul(a6, &noiseEnd, 10) : RECOVER_NOISE_SAMPLES_N;
-        if (a6 != NULL) argsValid = argsValid && a6 != noiseEnd && *noiseEnd == '\0';
-        if (!argsValid || targetValue <= 0.0 || gainValue <= 0.0 || toleranceValue < 0.0 ||
-            baseValue == 0 || maxStepsValue < 1 || maxStepsValue > 65535 ||
-            noiseSamplesValue < 1 || noiseSamplesValue > RECOVER_NOISE_SAMPLES_MAX) {
+        unsigned long maxStepsValue = a6 != NULL ? strtoul(a6, &stepsEnd, 10) : 120;
+        if (a6 != NULL) argsValid = argsValid && a6 != stepsEnd && *stepsEnd == '\0';
+        char *filterEnd = NULL;
+        unsigned long filterSamplesValue = a7 != NULL ? strtoul(a7, &filterEnd, 10) : RECOVER_NOISE_SAMPLES_N;
+        if (a7 != NULL) argsValid = argsValid && a7 != filterEnd && *filterEnd == '\0';
+        end = NULL;
+        double kiValue = a8 != NULL ? strtod(a8, &end) : RECOVER_KI_DEFAULT;
+        if (a8 != NULL) argsValid = argsValid && a8 != end && *end == '\0';
+        end = NULL;
+        double kdValue = a9 != NULL ? strtod(a9, &end) : RECOVER_KD_DEFAULT;
+        if (a9 != NULL) argsValid = argsValid && a9 != end && *end == '\0';
+        char *intervalEnd = NULL;
+        unsigned long intervalValue = a10 != NULL ? strtoul(a10, &intervalEnd, 10) : RECOVER_PID_INTERVAL_MS;
+        if (a10 != NULL) argsValid = argsValid && a10 != intervalEnd && *intervalEnd == '\0';
+        char *stableEnd = NULL;
+        unsigned long stableValue = a11 != NULL ? strtoul(a11, &stableEnd, 10) : RECOVER_STABLE_STEPS_N;
+        if (a11 != NULL) argsValid = argsValid && a11 != stableEnd && *stableEnd == '\0';
+        if (!argsValid || targetValue <= 0.0 || kpValue < 0.0 || kiValue < 0.0 || kdValue < 0.0 ||
+            upDutyValue < 0.0 || upDutyValue > RECOVER_DUTY_LIMIT ||
+            downDutyValue < 0.0 || downDutyValue > RECOVER_DUTY_LIMIT ||
+            toleranceValue < 0.0 || maxStepsValue < 1 || maxStepsValue > 65535 ||
+            filterSamplesValue < 1 || filterSamplesValue > RECOVER_NOISE_SAMPLES_MAX ||
+            intervalValue > 1000 || stableValue < 1 || stableValue > RECOVER_NOISE_SAMPLES_MAX) {
           telemetryErr("ARGS");
         } else {
           bool ledWasOn = measurementLedOn();
-          if (!recoverStart((float)targetValue, (float)gainValue, (uint32_t)baseValue,
-                            (float)toleranceValue, (uint16_t)maxStepsValue, (uint8_t)noiseSamplesValue)) {
+          if (!recoverStart((float)targetValue, (float)kpValue, (float)upDutyValue,
+                            (float)downDutyValue, (float)toleranceValue, (uint16_t)maxStepsValue,
+                            (uint8_t)filterSamplesValue, (float)kiValue, (float)kdValue,
+                            (uint16_t)intervalValue, (uint8_t)stableValue)) {
             telemetryErr("BUSY");
           } else {
             if (ledWasOn) telemetryLed(millis(), false);

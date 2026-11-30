@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import queue
 import threading
 import time
@@ -12,14 +14,57 @@ from scipy.signal.windows import hann
 
 from flask import Flask, Response, jsonify, render_template, request, send_file
 
+from bridge import BridgeHub, BridgeUnavailable
 from combined_scan import combine_scans
 from serial_manager import SerialLine, SerialManager
 from store import SessionStore
 
+REMOTE_MODE = os.environ.get("HILLCLIMB_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
+BRIDGE_TOKEN = os.environ.get("HILLCLIMB_BRIDGE_TOKEN", "").strip()
+UI_USER = os.environ.get("HILLCLIMB_UI_USER", "").strip() or "operator"
+UI_PASSWORD = os.environ.get("HILLCLIMB_UI_PASSWORD", "")
+UI_AUTH_ENABLED = bool(UI_USER and UI_PASSWORD)
+
 app = Flask(__name__)
-app.config["DEBUG"] = True
+app.config["DEBUG"] = not REMOTE_MODE and os.environ.get("HILLCLIMB_DEBUG", "1").strip().lower() in ("1", "true", "yes", "on")
+app.config["MAX_CONTENT_LENGTH"] = 2 * 1024 * 1024
 store = SessionStore()
 manager = SerialManager()
+
+if REMOTE_MODE and not BRIDGE_TOKEN:
+    raise RuntimeError("HILLCLIMB_BRIDGE_TOKEN is required in remote mode")
+
+bridge = BridgeHub(
+    store,
+    BRIDGE_TOKEN,
+    online_window=float(os.environ.get("HILLCLIMB_BRIDGE_ONLINE_S", "6")),
+    command_ttl=float(os.environ.get("HILLCLIMB_BRIDGE_COMMAND_TTL_S", "10")),
+) if REMOTE_MODE else None
+
+
+@app.before_request
+def require_ui_auth() -> Response | None:
+    if not UI_AUTH_ENABLED or request.path == "/api/bridge/sync":
+        return None
+    auth = request.authorization
+    if auth:
+        user_ok = hmac.compare_digest((auth.username or "").encode("utf-8"), UI_USER.encode("utf-8"))
+        password_ok = hmac.compare_digest((auth.password or "").encode("utf-8"), UI_PASSWORD.encode("utf-8"))
+        if user_ok and password_ok:
+            return None
+    return Response(
+        "Authentication required",
+        401,
+        {"WWW-Authenticate": 'Basic realm="Hill Climb Telemetry"'},
+    )
+
+
+def _connection_state() -> dict:
+    if REMOTE_MODE and bridge is not None:
+        return bridge.state()
+    state = manager.state()
+    state["remote"] = False
+    return state
 
 
 @app.after_request
@@ -38,7 +83,8 @@ def pump_serial() -> None:
             store.add_line(line)
 
 
-threading.Thread(target=pump_serial, daemon=True).start()
+if not REMOTE_MODE:
+    threading.Thread(target=pump_serial, daemon=True).start()
 
 
 def _empty_spectrum(message: str, samples: int = 0) -> dict:
@@ -146,11 +192,15 @@ def index() -> str:
 
 @app.get("/api/ports")
 def ports() -> Response:
+    if REMOTE_MODE:
+        return jsonify({"ports": [], "remote": True})
     return jsonify({"ports": manager.list_ports()})
 
 
 @app.post("/api/connect")
 def connect() -> Response:
+    if REMOTE_MODE:
+        return jsonify({"ok": False, "error": "serial is controlled by the PC bridge"}), 409
     payload = request.get_json(silent=True) or {}
     port = str(payload.get("port", "")).strip()
     if not port:
@@ -168,6 +218,8 @@ def connect() -> Response:
 
 @app.post("/api/disconnect")
 def disconnect() -> Response:
+    if REMOTE_MODE:
+        return jsonify({"ok": False, "error": "serial is controlled by the PC bridge"}), 409
     state = manager.disconnect()
     return jsonify({"ok": True, "state": state})
 
@@ -178,11 +230,29 @@ def command() -> Response:
     cmd = str(payload.get("cmd", "")).strip()
     if not cmd:
         return jsonify({"ok": False, "error": "cmd required"}), 400
+    if REMOTE_MODE and bridge is not None:
+        try:
+            item = bridge.queue_command(cmd)
+        except BridgeUnavailable as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 409
+        return jsonify({"ok": True, "queued": True, "command_id": item["id"]})
     try:
         manager.send_command(cmd)
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     return jsonify({"ok": True})
+
+
+@app.post("/api/bridge/sync")
+def bridge_sync() -> Response:
+    if not REMOTE_MODE or bridge is None:
+        return jsonify({"ok": False, "error": "remote bridge disabled"}), 404
+    if not bridge.token_ok(request.headers.get("Authorization", "")):
+        return jsonify({"ok": False, "error": "invalid bridge token"}), 401
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "invalid bridge payload"}), 400
+    return jsonify(bridge.sync(payload))
 
 
 def _clean_annotation(value: object, limit: int = 120) -> str:
@@ -242,14 +312,14 @@ def reset() -> Response:
     store.reset()
     store.add_line(SerialLine(time.time(), "SYS", "web", "RESET"))
     data = store.state()
-    data.update(manager.state())
+    data.update(_connection_state())
     return jsonify({"ok": True, "state": data})
 
 
 @app.get("/api/state")
 def state() -> Response:
     data = store.state()
-    data.update(manager.state())
+    data.update(_connection_state())
     return jsonify(data)
 
 
@@ -367,7 +437,8 @@ def recoveries() -> Response:
             "sample_count": data["sample_count"],
             "target_mv": data["target_mv"],
             "gain": data["gain"],
-            "base_us": data["base_us"],
+            "up_duty_pct": data["up_duty_pct"],
+            "down_duty_pct": data["down_duty_pct"],
             "noise_samples": data["noise_samples"],
             "overshoot_count": data["overshoot_count"],
         })
@@ -393,6 +464,8 @@ def recovery_data(recover_id: int) -> Response:
 
 @app.get("/api/stream")
 def stream() -> Response:
+    if REMOTE_MODE:
+        return jsonify({"ok": False, "error": "stream disabled in remote mode"}), 503
     subscriber = store.subscribe()
 
     def generate():

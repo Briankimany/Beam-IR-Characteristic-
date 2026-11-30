@@ -94,15 +94,17 @@ void scanInit() {
 }
 
 bool scanStart(uint8_t mode, uint16_t steps) {
-  if (st != SCAN_ST_IDLE || motorBusy() || measurementBusy() || measurementLedOn()) return false;
+  if (st != SCAN_ST_IDLE || motorBusy() || measurementBusy()) return false;
   if (recoverActive()) return false;
   if (mode < SCAN_MODE_UP_DOWN || mode > SCAN_MODE_BOTH) return false;
   if (steps < 1 || steps > SCAN_PASS_STEPS_MAX) return false;
 
+  bool ledWasOn = measurementLedOn();
   autoClimbStop(3);
   recoverAbort();
   motorStop();
   measurementCancel();
+  measurementSetLedOn(false);
 
   pulseUs = autoClimbSeekUs();
   if (pulseUs < CLIMB_MIN_US) pulseUs = CLIMB_MIN_US;
@@ -117,6 +119,7 @@ bool scanStart(uint8_t mode, uint16_t steps) {
   beginPass(0);
   st = SCAN_ST_PULSE;
   sys.status = ST_SCANNING;
+  if (ledWasOn) telemetryLed(startedMs, false);
   telemetryScanStart(startedMs, scanSequence, pulseUs, scanModeId, passSteps);
   telemetryStatus();
   return true;

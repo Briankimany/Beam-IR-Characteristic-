@@ -28,6 +28,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   height: 100%;
@@ -261,6 +265,18 @@ input::placeholder {
   text-transform: uppercase;
 }
 
+.chart-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.chart-actions button {
+  padding: 6px 9px;
+  font-size: 11px;
+}
+
 .connection-strip {
   flex: 0 0 auto;
   padding: 10px 14px;
@@ -276,6 +292,10 @@ input::placeholder {
 .port-field {
   display: grid;
   gap: 4px;
+}
+
+#remoteInfo {
+  grid-column: 1 / -1;
 }
 
 .field-label {
@@ -742,8 +762,8 @@ tbody tr:hover td {
 .scan-grid {
   display: grid;
   flex: 1;
-  grid-template-columns: minmax(270px, 0.8fr) minmax(0, 1.4fr);
-  grid-template-rows: minmax(190px, 1fr) minmax(150px, 0.7fr) minmax(190px, 0.9fr) minmax(130px, 0.5fr);
+  grid-template-columns: minmax(280px, 0.85fr) minmax(0, 1.5fr);
+  grid-template-rows: minmax(240px, 1fr) minmax(160px, 0.6fr);
   gap: var(--space);
   min-height: 0;
 }
@@ -761,23 +781,9 @@ tbody tr:hover td {
   flex-direction: column;
 }
 
-.scan-diff {
+.scan-samples {
   grid-column: 2;
   grid-row: 2;
-  display: flex;
-  flex-direction: column;
-}
-
-.scan-heatmap {
-  grid-column: 1 / -1;
-  grid-row: 3;
-  display: flex;
-  flex-direction: column;
-}
-
-.scan-samples {
-  grid-column: 1 / -1;
-  grid-row: 4;
   min-height: 0;
 }
 
@@ -822,14 +828,15 @@ tbody tr:hover td {
 }
 
 .chart-dialog {
-  width: min(1100px, 94vw);
-  height: min(720px, 90vh);
+  width: min(1180px, 94vw);
+  height: min(820px, 92vh);
   padding: 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--shadow);
+  overflow: auto;
 }
 
 .chart-dialog[open] {
@@ -842,7 +849,15 @@ tbody tr:hover td {
 }
 
 .chart-dialog .plot {
-  min-height: 0;
+  flex: 1;
+  min-height: 360px;
+}
+
+.chart-dialog .summary {
+  flex: 0 0 auto;
+  max-height: 150px;
+  margin-top: 10px;
+  overflow: auto;
 }
 
 @media (max-width: 1180px) {

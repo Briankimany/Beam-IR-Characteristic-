@@ -10,7 +10,8 @@ MODE_NAMES = {0: "SAMPLE", 1: "HILL"}
 STATUS_NAMES = {0: "IDLE", 1: "SAMPLING", 2: "SEEKING", 3: "CLIMBING", 4: "DONE", 5: "SCANNING", 6: "RECOVERING"}
 STAGE_NAMES = {0: "SEEK", 1: "RETURN", 2: "CLIMB", 3: "RETURN_BEST", 4: "SCAN_UP", 5: "SCAN_DOWN", 6: "RECOVER_UP", 7: "RECOVER_DOWN"}
 REASON_NAMES = {0: "MIN_REACHED", 1: "STOP", 2: "TRIGGER", 3: "MODE_CHANGE", 4: "BEST_REACHED", 5: "SCAN_COMPLETE"}
-RECOVER_REASON_NAMES = {0: "TARGET", 1: "STOP", 2: "STALL", 3: "MAX_STEPS", 4: "TIMEOUT"}
+RECOVER_REASON_NAMES = {0: "TARGET", 1: "STOP", 2: "STALL", 3: "MAX_STEPS", 4: "TIMEOUT", 5: "NO_GAINS"}
+RECOVER_STATE_NAMES = {0: "UP", 1: "DOWN", 2: "STABLE"}
 PHASE_NAMES = {0: "UP", 1: "DOWN"}
 SCAN_MODE_NAMES = {1: "UP_TO_DOWN", 2: "DOWN_TO_UP", 3: "BOTH"}
 SCAN_PASS_NAMES = {1: "UP_TO_DOWN", 2: "DOWN_TO_UP"}
@@ -223,28 +224,50 @@ def _telemetry(parts: list[str]) -> tuple[str, dict[str, Any]]:
         return kind, {"ms": _int(parts, 2), "on": on, "state": "ON" if on else "OFF"}
 
     if kind == "RECOVER_START":
+        kp = _float(parts, 5)
+        up_duty_pct = _float(parts, 6)
+        down_duty_pct = _float(parts, 7)
         return kind, {
             "ms": _int(parts, 2),
             "recover_id": _int(parts, 3),
             "target_mv": _int(parts, 4),
-            "gain": _float(parts, 5),
-            "base_us": _int(parts, 6),
-            "tol_mv": _int(parts, 7),
-            "max_steps": _int(parts, 8),
-            "noise_samples": _int(parts, 9),
+            "kp": kp,
+            "gain": kp,
+            "up_duty_pct": up_duty_pct,
+            "down_duty_pct": down_duty_pct,
+            "tol_mv": _int(parts, 8),
+            "max_steps": _int(parts, 9),
+            "filter_samples": _int(parts, 10),
+            "noise_samples": _int(parts, 10),
+            "ki": _float(parts, 11),
+            "kd": _float(parts, 12),
+            "interval_ms": _int(parts, 13),
+            "stable_steps": _int(parts, 14),
         }
 
     if kind == "RECOVER_STEP":
+        state = _int(parts, 18)
+        pulse_us = _int(parts, 7)
         return kind, {
             "ms": _int(parts, 2),
             "recover_id": _int(parts, 3),
             "step": _int(parts, 4),
             "dir": _int(parts, 5),
-            "pulse_us": _int(parts, 6),
-            "capture_id": _int(parts, 7),
-            "diff_mv": _int(parts, 8),
-            "error_mv": _int(parts, 9),
-            "overshoot_count": _int(parts, 10),
+            "period_us": _int(parts, 6),
+            "pulse_us": pulse_us,
+            "output_us": pulse_us,
+            "capture_id": _int(parts, 8),
+            "diff_mv": _int(parts, 9),
+            "error_mv": _int(parts, 10),
+            "overshoot_count": _int(parts, 11),
+            "filtered_mv": _int(parts, 12),
+            "p_term_pct": _int(parts, 13),
+            "i_term_pct": _int(parts, 14),
+            "d_term_pct": _int(parts, 15),
+            "output_duty_pct": _int(parts, 16),
+            "stable_count": _int(parts, 17),
+            "state": state,
+            "state_name": _name(RECOVER_STATE_NAMES, state),
         }
 
     if kind == "RECOVER_END":
