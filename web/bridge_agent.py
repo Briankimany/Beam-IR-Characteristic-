@@ -11,7 +11,7 @@ import urllib.request
 import serial
 from serial.tools import list_ports
 
-from env_loader import load_env
+from env_loader import ENV_FILE, load_env
 
 AGENT_VERSION = "1.0"
 
@@ -214,7 +214,7 @@ def _run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    load_env()
+    load_env(ENV_FILE)
     parser = argparse.ArgumentParser(description="Poll PythonAnywhere and bridge the Arduino serial port.")
     parser.add_argument("--url", default=_env("HILLCLIMB_BRIDGE_URL") or _env("PA_BRIDGE_URL"))
     parser.add_argument("--token", default=_env("HILLCLIMB_BRIDGE_TOKEN") or _env("PA_BRIDGE_TOKEN"))

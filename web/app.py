@@ -16,11 +16,11 @@ from flask import Flask, Response, jsonify, render_template, request, send_file
 
 from bridge import BridgeHub, BridgeUnavailable
 from combined_scan import combine_scans
-from env_loader import load_env
+from env_loader import ENV_FILE, load_env
 from serial_manager import SerialLine, SerialManager
 from store import SessionStore
 
-load_env()
+load_env(ENV_FILE)
 
 REMOTE_MODE = os.environ.get("HILLCLIMB_REMOTE", "").strip().lower() in ("1", "true", "yes", "on")
 BRIDGE_TOKEN = os.environ.get("HILLCLIMB_BRIDGE_TOKEN", "").strip()

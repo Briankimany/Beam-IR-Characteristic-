@@ -16,7 +16,7 @@ Copy `.env.example` to `.env` and edit the values:
 copy .env.example .env
 ```
 
-`.env` is ignored by Git. The server and bridge agent load `.env` from the repository root or `web/`. Real environment variables override values from `.env`.
+`.env` is ignored by Git. Its location is fixed by `web/env_loader.py` as `PROJECT_ROOT / .env`, where `PROJECT_ROOT` is the parent directory of `web/`. The current working directory is never used. Real environment variables override values from `.env`.
 
 ## Server flags
 

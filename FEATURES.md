@@ -47,7 +47,7 @@
 - In remote mode, the UI hides local COM-port controls and shows bridge online/offline state plus the agent-reported port.
 - Firmware continues to own all real-time motor timing and closed-loop control. Remote polling latency must not be used for the control loop.
 - The UNO must be left in a safe state when the PC-to-PythonAnywhere link is lost.
-- The server and PC agent load `.env` from the repository root or `web/` before reading configuration; real environment variables override `.env`.
+- The server and PC agent load `PROJECT_ROOT / .env`, anchored to `web/env_loader.py`, before reading configuration; the current working directory is never used and real environment variables override `.env`.
 - PythonAnywhere remote mode is enabled with `HILLCLIMB_REMOTE=1` and `HILLCLIMB_BRIDGE_TOKEN`; setting `HILLCLIMB_UI_PASSWORD` enables browser basic auth in remote mode, and `HILLCLIMB_UI_USER` defaults to `operator`.
 - The PC agent runs `python web/bridge_agent.py`; `.env` supplies `HILLCLIMB_BRIDGE_URL=https://EnerVue.pythonanywhere.com`, `HILLCLIMB_BRIDGE_TOKEN`, `HILLCLIMB_SERIAL_PORT`, and `HILLCLIMB_SERIAL_BAUD`. CLI flags still override the file.
 - The agent uploads batched `RX`, `TX`, and `SYS` lines to `POST /api/bridge/sync`, reports the active serial port, and receives queued commands in the same response.
